@@ -1,0 +1,44 @@
+name: Rueda ETL
+on:
+  schedule:
+    - cron: '30 21 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      refresh_dividends:
+        description: Ignorar la cache semanal de dividendos
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: rueda-etl
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Actualizar Turso
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          REFRESH: ${{ inputs.refresh_dividends }}
+        run: |
+          : "${TURSO_DATABASE_URL:?Falta TURSO_DATABASE_URL}"
+          : "${TURSO_AUTH_TOKEN:?Falta TURSO_AUTH_TOKEN}"
+          if [[ "$REFRESH" == "true" ]]; then
+            python etl.py --refresh-dividends
+          else
+            python etl.py
+          fi

@@ -1,0 +1,214 @@
+import argparse
+import csv
+import json
+import logging
+import random
+import sqlite3
+import time
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import dividendera
+from financial import calculate, ratio
+from pilot import DATA, ROOT, capture, dollar
+from turso import Turso, restore_history, upload
+
+EXTRA_COLUMNS = {
+    "roe_method": "TEXT", "data_alerts": "TEXT", "financial_alerts": "TEXT",
+    "industry_tag": "TEXT", "score_valoracion": "REAL", "score_calidad": "REAL",
+    "score_solidez_crecimiento": "REAL", "cobertura_score_pct": "INTEGER",
+    "score_total": "REAL GENERATED ALWAYS AS (score) VIRTUAL",
+}
+
+
+def migrate(db):
+    db.executescript((ROOT / "schema.sql").read_text(encoding="utf8"))
+    columns = {r[1] for r in db.execute("PRAGMA table_xinfo(metrics)")}
+    with db:
+        for name, kind in EXTRA_COLUMNS.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE metrics ADD COLUMN {name} {kind}")
+
+
+def dividends(db, m, today, warnings):
+    ticker, stamp = m["ticker"], m["captured"]
+    fetched = db.execute("SELECT max(fetched) FROM dividend_cache WHERE ticker=? AND fetched<=?",
+                         (ticker, stamp)).fetchone()[0]
+    m.update(dividend_capture=fetched, dividend_yield_ttm_pct=None)
+    if not fetched:
+        warnings.append("SIN_DIVIDENDERA")
+        return
+    year = db.execute("SELECT pct FROM yields WHERE ticker=? AND fetched=? AND year=?",
+                      (ticker, fetched, today.year)).fetchone()
+    m["calendar_yield"] = year[0] if year else None
+    if not year:
+        warnings.append("SIN_YIELD_CALENDARIO")
+    if datetime.fromisoformat(stamp) - datetime.fromisoformat(fetched) >= timedelta(days=7):
+        warnings.append("DIVIDENDOS_VENCIDOS")
+        return
+    amount, unknown = db.execute("""
+        SELECT coalesce(sum(amount),0),count(*) FILTER(WHERE symbol NOT IN ('$','CLP'))
+        FROM dividends WHERE ticker=? AND fetched=? AND payment>? AND payment<=?""",
+        (ticker, fetched, (today - timedelta(days=365)).isoformat(), today.isoformat())).fetchone()
+    if unknown:
+        warnings.append("MONEDA_DIVIDENDO_NO_CLP")
+        return
+    m["dividend_sum"] = amount
+    m["dividend_yield_ttm_pct"] = ratio(amount, m["price"], 100)
+
+
+def process(db, company, stamp, today, errors):
+    ticker = company["ticker"]
+    warnings = []
+    m = dict(ticker=ticker, captured=stamp)
+    if ticker in ("RIPLEY.SN", "FALABELLA.SN"):
+        m["industry_tag"] = "Retail + Banco"
+    elif ticker in ("CENCOMALLS.SN", "MALLPLAZA.SN", "PARAUCO.SN"):
+        m["industry_tag"] = "Inmobiliaria / Revalorización"
+    row = db.execute("SELECT day,close_clp FROM prices WHERE ticker=? AND captured=? AND day<=? "
+                     "ORDER BY day DESC LIMIT 1", (ticker, stamp, today.isoformat())).fetchone()
+    m["price_date"], m["price"] = row or (None, None)
+    snap = db.execute("SELECT shares,currency FROM snapshots WHERE ticker=? AND captured=?",
+                      (ticker, stamp)).fetchone()
+    m["yahoo_shares"] = snap[0] if snap else None
+    if not snap:
+        errors.append("SIN_SNAPSHOT")
+    dates, facts = {}, {}
+    # Fill older quarters from prior snapshots using this run's FX only.
+    for period, statement, field, value, captured in db.execute("""
+        SELECT f.period,f.statement,f.field,
+               CASE f.unit WHEN 'USD' THEN f.raw*r.fx ELSE f.raw END, f.captured
+        FROM facts f JOIN runs r ON r.captured=?
+        WHERE f.ticker=? AND f.captured<=? AND (f.unit=? OR f.unit='shares')
+        ORDER BY f.captured DESC""", (stamp, ticker, stamp, company["expected_currency"])):
+        if captured == stamp:
+            dates[statement] = max(dates.get(statement, ""), period)
+        elif not dates.get(statement) or period >= dates[statement]:
+            continue
+        facts.setdefault(period, {}).setdefault(field, value)
+    dividends(db, m, today, warnings)
+    return calculate(m, facts, dates, today, int(company["es_banco"]), int(company["es_holding"]),
+                     company["acciones_totales_override"], errors, warnings)
+
+
+def save(db, result):
+    values = [json.dumps(v, ensure_ascii=False, allow_nan=False) if isinstance(v, (list, dict))
+              else v for v in result.values()]
+    with db:
+        db.execute(f"INSERT INTO metrics ({','.join(result)}) VALUES ({','.join('?' for _ in values)})",
+                   values)
+
+
+def report(db, stamp):
+    lines = [stamp]
+    for status in ("VERIFICADO", "PARCIAL", "REVISAR"):
+        rows = db.execute("SELECT ticker,alerts FROM metrics WHERE captured=? AND status=? ORDER BY ticker",
+                          (stamp, status)).fetchall()
+        lines.append(f"{status}: {len(rows)}")
+        for ticker, alerts in rows:
+            lines.append(f"  {ticker}: {', '.join(json.loads(alerts)) or '-'}")
+    lines.append("Top 10 | CLP | porcentajes en puntos porcentuales")
+    lines.append("Ticker           Precio       P/U       P/B      ROE%    Yield%   Margen%     Score  Estado")
+    for ticker, *numbers, status in db.execute("""
+            SELECT ticker,price,pe,pb,roe,dividend_yield_ttm_pct,margin,score,status
+            FROM metrics WHERE captured=? AND elegible_ranking=1 AND score IS NOT NULL
+            ORDER BY score DESC,ticker LIMIT 10""", (stamp,)):
+        text = "".join(f"{n:10.2f}" if n is not None else f"{'-':>10}" for n in numbers)
+        lines.append(f"{ticker:<13}{text}  {status}")
+    output = "\n".join(lines)
+    print(output)
+    (DATA / "ranking.txt").write_text(output, encoding="utf8")
+
+
+def run(db, force=False, recalculate=False):
+    with (ROOT / "catalog.csv").open(encoding="utf8", newline="") as file:
+        companies = list(csv.DictReader(file))
+    for c in companies:
+        override = c["acciones_totales_override"]
+        c["acciones_totales_override"] = int(override) if override else None
+        if override and int(override) <= 0:
+            raise ValueError(c["ticker"])
+    migrate(db)
+    if recalculate:
+        stamp = db.execute("SELECT max(captured) FROM metrics").fetchone()[0]
+        today = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/Santiago")).date()
+        with db:
+            for company in companies:
+                key = (stamp, company["ticker"])
+                row = db.execute("SELECT sources,alerts FROM metrics WHERE captured=? AND ticker=?", key).fetchone()
+                if not row:
+                    raise ValueError(f"Corrida incompleta: {key}")
+                errors = [s for s in json.loads(row[1]) if s.startswith("CAPTURA:")]
+                result = process(db, company, stamp, today, errors)
+                previous = json.loads(row[0] or "{}")
+                if "retry" in previous:
+                    result["sources"]["retry"] = previous["retry"]
+                result.setdefault("score", None)
+                fields = [k for k in result if k not in ("captured", "ticker")]
+                updates = ",".join(f"{k}=?" for k in fields)
+                values = [json.dumps(result[k], ensure_ascii=False, allow_nan=False)
+                          if isinstance(result[k], (dict, list)) else result[k] for k in fields]
+                db.execute(f"UPDATE metrics SET {updates} WHERE captured=? AND ticker=?", (*values, *key))
+            db.execute("INSERT OR IGNORE INTO published VALUES (?)", (stamp,))
+        report(db, stamp)
+        return
+    now = datetime.now(timezone.utc)
+    stamp = now.isoformat()
+    today = now.astimezone(ZoneInfo("America/Santiago")).date()
+    fx = dollar(today)
+    print(stamp, fx, flush=True)
+    with db:
+        db.executemany("""INSERT INTO companies VALUES
+            (:ticker,:nemo,:sector,:es_banco,:es_holding,:expected_currency)
+            ON CONFLICT(ticker) DO UPDATE SET nemo=excluded.nemo,sector=excluded.sector,
+            es_banco=excluded.es_banco,es_holding=excluded.es_holding,
+            expected_currency=excluded.expected_currency""", companies)
+        db.execute("INSERT INTO runs VALUES (?,?,?,?)", (stamp, *fx))
+    for i, company in enumerate(companies):
+        if i:
+            time.sleep(random.uniform(1.5, 2))
+        ticker = company["ticker"]
+        errors = []
+        try:
+            capture(db, ticker, stamp, fx[0], "5y")
+        except Exception as exc:
+            logging.exception("%s captura", ticker)
+            errors.append(f"CAPTURA: {exc}")
+        try:
+            dividendera.update(db, ticker, company["nemo"], now, today.isoformat(), force)
+            result = process(db, company, stamp, today, errors)
+        except Exception as exc:
+            logging.exception("%s proceso", ticker)
+            result = dict(ticker=ticker, captured=stamp, status="REVISAR", alerts=errors + [str(exc)])
+        save(db, result)
+        print(i + 1, ticker, result["status"], result["alerts"], flush=True)
+    if not db.execute("SELECT 1 FROM metrics WHERE captured=? AND elegible_ranking=1", (stamp,)).fetchone():
+        raise RuntimeError("Sin acciones elegibles. Se conserva la publicación anterior.")
+    with db:
+        db.execute("INSERT INTO published VALUES (?)", (stamp,))
+    report(db, stamp)
+    return stamp
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh-dividends", action="store_true")
+    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--recalculate", action="store_true")
+    args = parser.parse_args()
+    DATA.mkdir(exist_ok=True)
+    logging.basicConfig(filename=DATA / "etl.log", encoding="utf8", level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    remote = None if args.report or args.recalculate else Turso.configured()
+    with closing(sqlite3.connect(":memory:" if remote else DATA / "bolsa_santiago.db")) as db:
+        if args.report:
+            report(db, db.execute("SELECT max(captured) FROM published").fetchone()[0])
+        elif remote:
+            migrate(db)
+            remote.initialize()
+            restore_history(remote, db)
+            stamp = run(db, args.refresh_dividends)
+            upload(remote, db, stamp)
+        else:
+            run(db, args.refresh_dividends, args.recalculate)
