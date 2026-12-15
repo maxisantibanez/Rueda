@@ -6,6 +6,12 @@ La interfaz y las rutas `/api` se ejecutan juntas en Next.js. Python descarga
 los datos por separado. Consulta [las reglas de cálculo](BUSINESS_RULES.md)
 y [la guía de Turso, GitHub Actions y Vercel](DEPLOY.md).
 
+**[Abrir Rueda](https://rueda-inky.vercel.app)** · [Guía de seguimiento y privacidad](SEGUIMIENTO.md)
+
+El screener es público. En la web de producción, el PIN desbloquea una
+única lista privada y sus notas, sin registro de usuarios. Compartir el
+enlace no comparte la lista; compartir el PIN sí permite verla y editarla.
+
 ## Inicio local (PowerShell)
 
 Usa Python 3.13 y Node.js 24. Desde la raíz del proyecto, sin variables
