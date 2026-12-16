@@ -58,7 +58,13 @@ sin internet, con su dólar y su día originales. Si se parte sin datos
 ejecutar `etl.py` sin opciones. Solo se muestran corridas publicadas.
 
 `etl.py` usa Turso si recibe `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN`.
-`--report` y `--recalculate` operan solo sobre SQLite local. Python lee el
+`--report` y `--recalculate` operan solo sobre SQLite local. Para aplicar
+una nueva calibración a la última publicación de Turso, configura ambas
+variables en PowerShell como en [DEPLOY.md](DEPLOY.md) y ejecuta
+`.\.venv\Scripts\python.exe etl.py --recalculate-turso`. Usa los indicadores
+ya publicados en Turso, sin descargar precios ni copiar una base local.
+No modifica notas. El ETL diario también aplica la nueva fórmula.
+Python lee el
 entorno del proceso; Next.js admite `web/.env.local`. Consulta ambas plantillas
 `.env.example`. No expongas el modo local sin PIN a la red.
 El menú de **Actualizar datos** permite ignorar la caché de dividendos.

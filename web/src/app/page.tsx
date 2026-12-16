@@ -34,6 +34,7 @@ import {
   useLocal,
 } from "./market";
 import { Cover, ValuationMap } from "./valuation";
+import { Help } from "./education";
 
 const presets = [
   { name: "Ver todas", icon: Layers, match: () => true },
@@ -73,6 +74,9 @@ const columns = [
   ["dividend_yield_ttm_pct", "Yield TTM", "Dividend yield TTM"],
   ["margin", "Graham", "Margen de Graham"],
   ["leverage", "DN/EBITDA", "Deuda neta / EBITDA"],
+  ["ev_ebitda", "EV/EBITDA", "Valor del negocio / EBITDA"],
+  ["ps", "P/Ventas", "Precio / ventas"],
+  ["fcf_yield", "FCF Yield", "Flujo de caja libre / valor en bolsa"],
   ["balance_date", "Balance", "Balance y moneda de reporte"],
 ] as const;
 type Sort = (typeof columns)[number][0] | "price" | "nemo";
@@ -129,7 +133,10 @@ function cell(key: (typeof columns)[number][0], s: Stock) {
         </span>
       );
     case "dividend_yield_ttm_pct":
+    case "fcf_yield":
       return pct(v);
+    case "ev_ebitda":
+      return `${num(v)}x`;
     case "leverage":
       return <span className={v > 4 ? "warn" : ""}>{num(v)}x</span>;
     default:
@@ -188,16 +195,20 @@ export default function Screener() {
     const Icon = sort === key ? (asc ? ArrowUp : ArrowDown) : ArrowUpDown;
     return (
       <th key={key} aria-sort={sort === key ? (asc ? "ascending" : "descending") : "none"}>
-        <button
-          title={title}
-          onClick={() => {
-            flip(sort === key ? !asc : ["nemo", "pe", "pb", "leverage"].includes(key));
-            order(key);
-          }}
-        >
-          {name}
-          <Icon size={12} />
-        </button>
+        <div className="sortHeading">
+          <button
+            className="sortColumn"
+            aria-label={`Ordenar por ${title}`}
+            onClick={() => {
+              flip(sort === key ? !asc : ["nemo", "pe", "pb", "leverage", "ev_ebitda", "ps"].includes(key));
+              order(key);
+            }}
+          >
+            {name}
+            <Icon size={12} />
+          </button>
+          {key !== "nemo" && key !== "price" && key !== "balance_date" && <Help metric={key} />}
+        </div>
       </th>
     );
   }

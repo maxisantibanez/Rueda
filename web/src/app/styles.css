@@ -533,16 +533,157 @@ td:first-child,
 th:first-child {
   text-align: left;
 }
-.screen th button {
+.sortHeading,
+.screen th .sortColumn {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 3px;
-  width: 100%;
   height: 100%;
 }
-.screen th:first-child button {
+.screen th:first-child .sortHeading {
   justify-content: start;
+}
+.screen th {
+  padding-inline: 5px;
+}
+.screen .sortHeading {
+  gap: 0;
+}
+.screen th .sortColumn {
+  gap: 2px;
+}
+.metricLabel,
+.priceLabel {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  text-align: left;
+}
+.metricLabel {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--sub);
+  text-underline-offset: 4px;
+  cursor: help;
+}
+.metricLabel:is(:hover, :focus-visible, [aria-describedby]) {
+  color: var(--color-accent);
+}
+.metricHelp {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 22px;
+  color: var(--sub);
+  vertical-align: middle;
+  border-radius: 50%;
+  line-height: 1;
+}
+.metricHelp:hover,
+.metricHelp:focus-visible,
+.metricHelp[aria-describedby] {
+  color: var(--color-accent);
+}
+.metricTip {
+  z-index: 80;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 12px 15px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: #404040;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.metricTip p:first-child,
+.metricTip strong {
+  font-weight: 500;
+  color: black;
+}
+.metricTip p:last-child {
+  color: #525252;
+}
+html:has(.guide[open]) {
+  overflow: hidden;
+}
+.guide {
+  max-width: min(640px, calc(100% - 24px));
+  max-height: 90dvh;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.guideHead {
+  position: sticky;
+  top: 0;
+  background: white;
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.guideHead .btn {
+  padding: 0;
+  width: 36px;
+  flex: none;
+}
+.guideBody {
+  padding: 20px 24px 28px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.guideBody ol {
+  list-style: decimal;
+  padding-left: 19px;
+}
+.guideBody li {
+  margin-top: 10px;
+  padding-left: 5px;
+}
+.guideBody li::marker {
+  font-weight: 600;
+}
+.guideBody a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+.guideBody h3 {
+  @apply font-serif font-normal text-2xl;
+  margin: 26px 0 5px;
+}
+.guideBody .hint {
+  margin-bottom: 12px;
+}
+.guideBody details,
+.guideBody dl div {
+  border-top: 1px solid var(--line);
+}
+.guideBody summary {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 500;
+  padding: 11px 0;
+}
+.guideBody summary::after {
+  content: "+";
+}
+.guideBody details[open] summary::after {
+  content: "−";
+}
+.guideBody details p {
+  margin-bottom: 16px;
+  color: #404040;
+}
+.guideBody dl div {
+  padding: 10px 0;
+}
+.guideBody dt {
+  font-weight: 600;
+}
+.guideBody dd {
+  color: #404040;
+  font-size: 14px;
 }
 th[aria-sort="none"] svg {
   color: var(--sub);
@@ -688,16 +829,52 @@ footer {
 }
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
   gap: 8px;
   margin: 28px 0 12px;
 }
 .kpis > div {
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 14px 12px;
+  padding: 12px 10px;
   font-size: 12px;
   color: #525252;
+}
+.translation {
+  @apply block text-[11px] text-neutral-500;
+  line-height: 1.4;
+  margin-top: 6px;
+}
+.quickReading dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 40px;
+  margin-top: 20px;
+}
+.quickReading dt {
+  @apply text-[11px] uppercase tracking-wide text-accent font-medium;
+  margin-bottom: 4px;
+}
+.quickReading dd {
+  font-size: 15px;
+  line-height: 1.55;
+  color: #262626;
+  text-wrap: pretty;
+}
+.auditNotes {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #404040;
+}
+@media (min-width: 768px) and (max-width: 1252px) {
+  .kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.split .metricLabel {
+  min-height: 3em;
+  align-items: flex-start;
 }
 .kpis b,
 .split b {
@@ -839,6 +1016,26 @@ textarea,
   }
 }
 @media (max-width: 767px) {
+  .quickReading dl {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    margin-top: 16px;
+  }
+  .quickReading dd {
+    font-size: 14px;
+  }
+  .guideHead,
+  .guideBody {
+    padding-inline: 16px;
+  }
+  .metricHelp {
+    width: 24px;
+    height: 24px;
+  }
+  .metricTip {
+    font-size: 12px;
+    padding: 11px 12px;
+  }
   .back {
     margin: 20px 0;
   }
@@ -996,6 +1193,10 @@ textarea,
   }
 }
 @media (max-width: 374px) {
+  .kpis .metricLabel,
+  .priceLabel {
+    min-height: 34px;
+  }
   .wrap,
   main {
     padding-inline: 14px;

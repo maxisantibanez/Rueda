@@ -21,12 +21,15 @@ import {
   tracks,
   useLocal,
 } from "../../market";
+import { Help, type MetricKey } from "../../education";
+import { Alerts, interpretation, QuickReading } from "./reading";
 
 const Charts = dynamic(() => import("./charts"), {
   ssr: false,
   loading: () => <div className="chart animate-pulse">Preparando gráficos…</div>,
 });
 const exact = (v: Num) => num(v, 8, 0);
+const pctWhole = (v: Num) => (v == null ? "—" : `${num(v, 0)}%`);
 function Notes({ s, onSave }: { s: Detail; onSave: (track: string) => void }) {
   const [body, edit] = useState(s.body);
   const [tracking, select] = useState(s.tracking);
@@ -103,69 +106,115 @@ function Notes({ s, onSave }: { s: Detail; onSave: (track: string) => void }) {
 }
 function Audit({ s }: { s: Detail }) {
   const capital = s.assets && s.equity != null ? (100 * s.equity) / s.assets : null;
-  const rows: [string, string, Num, number, string][] = [
-    ["pe", "P/U", s.pe, 15, "20 a 5x"],
-    ["pb", "P/B", s.pb, 15, "2,5 a 0,5x"],
-    ["graham", "Margen Graham", s.margin, 10, "0 a 40%"],
-    ["roe", "ROE", s.roe, 25, "0 a 20%"],
-    s.es_banco
-      ? ["dividends", "Yield TTM", s.dividend_yield_ttm_pct, 10, "0 a 8%"]
-      : ["fcf", "FCF yield", s.fcf_yield, 10, "0 a 10%"],
-    s.es_banco
-      ? ["capital", "Patrimonio / activos", capital, 10, "0 a 10%"]
-      : ["leverage", "Deuda / EBITDA", s.leverage, 10, "5 a 0x"],
-    ["income_yoy", "Utilidad YoY", s.income_yoy, 10, "0 a 20%"],
-    ["revenue_yoy", "Ingresos YoY", s.revenue_yoy, 5, "0 a 10%"],
-  ];
+  const inputs: Record<string, [string, Num, string, MetricKey?]> = {
+    pe: ["P/U", s.pe, "x", "pe"],
+    ev_ebitda: ["EV/EBITDA", s.ev_ebitda, "x", "ev_ebitda"],
+    pb: ["P/B", s.pb, "x", "pb"],
+    graham: ["Margen Graham", s.margin, "%", "margin"],
+    roe: ["ROE", s.roe, "%", "roe"],
+    dividends: ["Yield TTM", s.dividend_yield_ttm_pct, "%", "dividend_yield_ttm_pct"],
+    fcf: ["FCF Yield", s.fcf_yield, "%", "fcf_yield"],
+    capital: ["Patrimonio / activos", capital, "%"],
+    leverage: ["DN/EBITDA", s.leverage, "x", "leverage"],
+    income_yoy: ["Cambio anual de utilidad", s.income_yoy, "%"],
+    revenue_yoy: ["Cambio anual de ventas", s.revenue_yoy, "%"],
+  };
+  // Snapshots published before calibration do not carry their scoring scales.
+  const scales: Record<string, [number, number, number]> = s.sources.score_scales ?? {
+    pe: [20, 5, 15],
+    pb: [2.5, 0.5, 15],
+    graham: [0, 40, 10],
+    roe: [0, 20, 25],
+    [s.es_banco ? "dividends" : "fcf"]: [0, s.es_banco ? 8 : 10, 10],
+    [s.es_banco ? "capital" : "leverage"]: s.es_banco ? [0, 10, 10] : [5, 0, 10],
+    income_yoy: [0, 20, 10],
+    revenue_yoy: [0, 10, 5],
+  };
+  const rows = Object.entries(scales).map(([key, [start, end, max]]) => {
+    const [name, v, unit, help] = inputs[key];
+    return { key, name, v, unit, help, max, scale: `${num(start, 1, 0)} a ${num(end, 1, 0)}${unit}` };
+  });
   const points = s.score_parts;
+  const earned = rows.reduce((total, { key }) => total + (points[key] ?? 0), 0);
+  const calibrated = !!s.sources.score_scales;
+  const base = calibrated && s.cobertura_score_pct ? (earned * 100) / s.cobertura_score_pct : earned;
   return (
     <article>
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h2>Auditoría del score</h2>
-        <span className="chip">Cobertura {num(s.cobertura_score_pct, 0)}%</span>
+        <span className="chip">
+          Cobertura {pctWhole(s.cobertura_score_pct)} <Help metric="cobertura_score_pct" />
+        </span>
       </div>
       <div className="split grid grid-cols-3">
         {(
           [
-            ["Valoración · 40%", s.score_valoracion],
-            ["Calidad · 35%", s.score_calidad],
-            ["Solidez y crec. · 25%", s.score_solidez_crecimiento],
+            ["Valoración · 40 pts", "score_valoracion"],
+            ["Calidad · 35 pts", "score_calidad"],
+            ["Solidez y crec. · 25 pts", "score_solidez_crecimiento"],
           ] as const
         ).map(([k, v]) => (
           <div key={k}>
-            {k}
-            <b>{num(v, 1)}</b>
+            <Help metric={v}>{k}</Help>
+            <b>{num(s[v], 1)}</b>
           </div>
         ))}
       </div>
-      {rows.map(([key, name, v, max, scale]) => (
+      {rows.map(({ key, name, v, max, scale, unit, help }) => (
         <div key={key} className="component">
           <div>
-            {name}
+            {help ? <Help metric={help}>{name}</Help> : name}
             <span className="hint block">{scale}</span>
           </div>
           <span className="number" title={exact(v)}>
             {num(v, 2)}
-            {v == null ? "" : scale.endsWith("x") ? "x" : "%"}
+            {v == null ? "" : unit}
           </span>
           <div className="rail">
             <i style={{ width: `${(100 * (points[key] || 0)) / max}%` }} />
           </div>
           <span className="number">
-            {num(points[key], 4, 0)} / {max}
+            {points[key] == null ? "Sin dato" : `${num(points[key], 4, 0)} / ${max}`}
           </span>
         </div>
       ))}
-      <p className="hint mt-4">
-        Penalizaciones: pérdida {points.loss ?? "—"} · deuda alta {points.debt ?? "—"}. Los datos ausentes no
-        suman puntos.
-      </p>
+      <div className="auditNotes mt-4">
+        {calibrated ? (
+          <p>
+            {s.score_total == null
+              ? "Sin ranking: se requieren datos esenciales y al menos 65% de cobertura."
+              : `Base: ${num(earned, 4, 0)} / ${num(s.cobertura_score_pct, 0)} puntos disponibles × 100 = ${num(base)}.`}{" "}
+            Cada bloque se expresa sobre 100 según sus datos disponibles.
+          </p>
+        ) : (
+          <p>
+            Captura anterior a la calibración: los datos ausentes no sumaban puntos y no se ajustaba la base.
+          </p>
+        )}
+        {calibrated && s.roe != null && s.roe < 8 && (
+          <p>ROE bajo 8%: el P/B aporta como máximo {num(scales.pb[2] / 2, 1, 0)} puntos.</p>
+        )}
+        {calibrated && s.industry_tag === "Retail + Banco" && (
+          <p>Para calidad se usan dividendos en vez de flujo libre por el negocio bancario.</p>
+        )}
+        <p>
+          Penalizaciones: pérdida {num(points.loss, 4, 0)} · deuda {num(points.debt, 4, 0)}. El total se
+          limita a 0–100.
+        </p>
+        {calibrated && !s.es_banco && (
+          <p>
+            La penalización por deuda aumenta de 0 a 15 puntos entre 3,5x y 6x. Con deuda neta positiva y
+            EBITDA no positivo se restan 15.
+          </p>
+        )}
+      </div>
       <h3>
-        Score total: <span>{num(s.score_total)}</span> / 100
+        Score total: {s.score_total == null ? "Sin ranking" : `${num(s.score_total)} / 100`}{" "}
+        <Help metric="score_total" />
       </h3>
       <details>
         <summary className="textLink">Insumos y filas contables</summary>
-        {rows.map(([key, name, v]) => (
+        {rows.map(({ key, name, v }) => (
           <p className="hint" key={key}>
             {name}: {exact(v)}
           </p>
@@ -190,7 +239,9 @@ function Fundamentals({ s }: { s: Detail }) {
         Usadas: <b>{num(s.shares, 0)}</b> ({s.share_method || "sin fuente"})
       </p>
       <p>Capitalización: {num(s.market_cap_mm)} MM CLP</p>
-      <h3>Graham · {money(s.graham)}</h3>
+      <h3>
+        Graham · {money(s.graham)} <Help metric="margin" />
+      </h3>
       <div className="formula">
         EPS = {exact(s.income_ttm)} / {exact(s.shares)} = {exact(s.eps)}
         <br />
@@ -207,7 +258,9 @@ function Fundamentals({ s }: { s: Detail }) {
           "Graham requiere EPS y BVPS positivos."
         )}
       </div>
-      <h3>ROE · patrimonio {method}</h3>
+      <h3>
+        ROE · patrimonio {method} <Help metric="roe" />
+      </h3>
       <p>
         {exact(s.income_ttm)} / {exact(s.sources.roe_base as Num)} × 100 = {pct(s.roe)}
       </p>
@@ -222,12 +275,21 @@ function Fundamentals({ s }: { s: Detail }) {
           <p>
             FCF TTM {num(s.fcf_ttm == null ? null : s.fcf_ttm / 1e6)} · Último flujo: {date(s.cashflow_date)}
           </p>
+          <p>
+            FCF Yield {pct(s.fcf_yield)} <Help metric="fcf_yield" />
+          </p>
+          {s.industry_tag === "Retail + Banco" && (
+            <p className="hint">
+              Los préstamos y depósitos del banco distorsionan este flujo.{" "}
+              {s.sources.score_scales ? "Es solo informativo." : ""}
+            </p>
+          )}
         </>
       )}
       <h3>Alertas de datos</h3>
-      <p className={s.data_alerts.length ? "warn" : ""}>{s.data_alerts.join(" · ") || "Sin alertas"}</p>
+      <Alerts items={s.data_alerts} />
       <h3>Alertas financieras</h3>
-      <p>{s.financial_alerts.join(" · ") || "Sin alertas"}</p>
+      <Alerts items={s.financial_alerts} />
     </article>
   );
 }
@@ -236,8 +298,8 @@ function Dividends({ s }: { s: Detail }) {
     <article>
       <h2>Dividendos · Dividendera</h2>
       <p className="my-3">
-        Yield TTM <b className="up">{pct(s.dividend_yield_ttm_pct)}</b> · Año calendario{" "}
-        <b>{pct(s.calendar_yield)}</b>
+        Yield TTM <Help metric="dividend_yield_ttm_pct" />{" "}
+        <b className="up">{pct(s.dividend_yield_ttm_pct)}</b> · Año calendario <b>{pct(s.calendar_yield)}</b>
       </p>
       <p className="hint mb-4">Pagos en 365 días: ${num(s.dividend_sum, 4, 0)} por acción</p>
       <div className="scroll max-h-72">
@@ -306,13 +368,18 @@ function Summary({ s, tracking }: { s: Detail; tracking: string }) {
       </p>
       <div className="kpis">
         <div>
-          Precio CLP<b>{money(s.price)}</b>
+          <span className="priceLabel">Precio CLP</span>
+          <b>{money(s.price)}</b>
         </div>
         <div>
-          Score total<b>{num(s.score_total)}</b>
+          <Help metric="score_total">Score total</Help>
+          <b>{num(s.score_total)}</b>
+          <span className="translation">Cobertura {pctWhole(s.cobertura_score_pct)}</span>
         </div>
         <div>
-          Margen Graham<b className={tint(s.margin)}>{pct(s.margin, true)}</b>
+          <Help metric="margin">Margen Graham</Help>
+          <b className={tint(s.margin)}>{pct(s.margin, true)}</b>
+          <span className="translation">{interpretation("margin", s.margin, s.graham)}</span>
         </div>
         {ratios
           .filter(([k]) => !s.es_banco || !["ev_ebitda", "ps"].includes(k))
@@ -322,11 +389,14 @@ function Summary({ s, tracking }: { s: Detail; tracking: string }) {
             const diff = s[key] == null || med == null ? 0 : s[key] - med;
             return (
               <div key={key}>
-                {label}
+                <Help metric={key}>{label}</Help>
                 <b>{percent ? pct(s[key]) : num(s[key])}</b>
-                <span className={tint(diff * (percent ? 1 : -1))}>
-                  {diff > 0 ? "↑" : diff < 0 ? "↓" : "="} {percent ? pct(med) : num(med)}
-                </span>
+                {med != null && s[key] != null && (
+                  <span className={tint(diff * (percent ? 1 : -1))}>
+                    {diff > 0 ? "↑" : diff < 0 ? "↓" : "="} {percent ? pct(med) : num(med)}
+                  </span>
+                )}
+                <span className="translation">{interpretation(key, s[key], s.graham)}</span>
               </div>
             );
           })}
@@ -353,6 +423,7 @@ export default function Company({ params }: { params: Promise<{ ticker: string }
           Screener
         </Link>
         <Summary s={s} tracking={tracking || s.tracking} />
+        <QuickReading s={s} />
         <Charts s={s} />
         <div className="grid lg:grid-cols-2 gap-4 mt-4">
           <Audit s={s} />

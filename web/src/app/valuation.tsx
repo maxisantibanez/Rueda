@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { date, num, pct, states, type Stock, type Run } from "./market";
+import { Help } from "./education";
 
 const metrics = {
   score_total: ["Score", "Score fundamental de 0 a 100"],
@@ -127,7 +128,7 @@ export function ValuationMap({ stocks }: { stocks: Stock[] }) {
         <div>
           <h2 id="map-title">Mapa de valoración</h2>
           <p className="hint">
-            {metrics[metric][1]} · {rows.length} acciones elegibles
+            {metrics[metric][1]} <Help metric={metric} key={metric} /> · {rows.length} acciones elegibles
           </p>
         </div>
         <div className="switch" role="tablist" aria-label="Métrica del mapa">

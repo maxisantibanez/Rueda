@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import dividendera
-from financial import calculate, ratio
+from financial import apply_score, calculate, ratio
 from pilot import DATA, ROOT, capture, dollar
 from turso import Turso, restore_history, upload
 
@@ -121,6 +121,38 @@ def report(db, stamp):
     (DATA / "ranking.txt").write_text(output, encoding="utf8")
 
 
+def rescore_turso(remote):
+    """Use the remote publication's own inputs, never an older local snapshot."""
+    fields = ("captured", "ticker", "status", "industry_tag", "pe", "pb", "ev_ebitda", "margin",
+              "roe", "dividend_yield_ttm_pct", "fcf_yield", "equity", "assets", "leverage",
+              "net_debt", "ebitda_ttm", "income_yoy", "revenue_yoy", "financial_alerts",
+              "alerts", "data_alerts", "sources")
+    rows = remote.execute(f"""SELECT {','.join('m.' + k for k in fields)}, c.es_banco
+        FROM metrics m JOIN companies c USING(ticker)
+        WHERE m.captured=(SELECT max(captured) FROM published) AND m.score_parts IS NOT NULL""")
+    if not rows:
+        raise RuntimeError("Turso no tiene una publicación con métricas para recalcular.")
+    outputs = ("status", "alerts", "data_alerts", "sources", "score_parts", "score", "score_valoracion",
+               "score_calidad", "score_solidez_crecimiento", "cobertura_score_pct")
+    changes = []
+    for *values, bank in rows:
+        m = dict(zip(fields, values))
+        for key in ("alerts", "data_alerts", "financial_alerts", "sources"):
+            m[key] = json.loads(m[key] or ("{}" if key == "sources" else "[]"))
+        apply_score(m, bank)
+        changes.append({key: m[key] for key in ("ticker", *outputs)})
+    stamp = rows[0][0]
+    # One atomic statement, guarded against a concurrent ETL publishing a newer run.
+    updates = ",".join(f"{k}=json_extract(j.value,'$.{k}')" for k in outputs)
+    updated = remote.execute(f"""UPDATE metrics SET {updates} FROM json_each(?) AS j
+        WHERE metrics.ticker=json_extract(j.value,'$.ticker') AND metrics.captured=?
+        AND metrics.captured=(SELECT max(captured) FROM published) RETURNING ticker""",
+                             [json.dumps(changes, allow_nan=False, ensure_ascii=False), stamp])
+    if len(updated) != len(rows):
+        raise RuntimeError("La publicación cambió durante el recálculo. Verifica la última corrida.")
+    print(f"Turso: {stamp}, {len(updated)} scores recalculados.")
+
+
 def run(db, force=False, recalculate=False):
     with (ROOT / "catalog.csv").open(encoding="utf8", newline="") as file:
         companies = list(csv.DictReader(file))
@@ -131,7 +163,9 @@ def run(db, force=False, recalculate=False):
             raise ValueError(c["ticker"])
     migrate(db)
     if recalculate:
-        stamp = db.execute("SELECT max(captured) FROM metrics").fetchone()[0]
+        stamp = db.execute("SELECT max(captured) FROM published").fetchone()[0]
+        if not stamp:
+            raise RuntimeError("No hay una corrida publicada para recalcular.")
         today = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/Santiago")).date()
         with db:
             for company in companies:
@@ -193,10 +227,16 @@ def run(db, force=False, recalculate=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--refresh-dividends", action="store_true")
-    parser.add_argument("--report", action="store_true")
-    parser.add_argument("--recalculate", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--refresh-dividends", action="store_true")
+    mode.add_argument("--report", action="store_true")
+    mode.add_argument("--recalculate", action="store_true")
+    mode.add_argument("--recalculate-turso", action="store_true",
+                      help="Recalcula solo los scores de la última publicación de Turso, sin descargas.")
     args = parser.parse_args()
+    if args.recalculate_turso:
+        rescore_turso(Turso.configured(required=True))
+        raise SystemExit
     DATA.mkdir(exist_ok=True)
     logging.basicConfig(filename=DATA / "etl.log", encoding="utf8", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")

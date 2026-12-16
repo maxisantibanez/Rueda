@@ -72,29 +72,40 @@
   REVISAR queda fuera del ranking. Holding, pérdidas, deuda alta y elección
   de filas alternativas son contexto financiero o metadatos, no errores.
 
-## Score v1.1 (heurística, no recomendación)
+## Score v2 (heurística, no recomendación)
 
-Subscores antes de penalizaciones: dividir puntos por 40, 35 y 25,
-respectivamente, y multiplicar por 100. `score_total` refleja `score`
-después de penalizaciones. `cobertura_score_pct` suma los pesos de indicadores
-calculables, aunque den cero puntos. Un múltiplo indefinido no cuenta.
-No reescalar por cobertura. Con REVISAR, mostrar desglose parcial sin total.
-Etiquetas de contexto sin efecto en el score: Retail + Banco (RIPLEY,
-FALABELLA); Inmobiliaria / Revalorización (CENCOMALLS, MALLPLAZA, PARAUCO).
-
-Cada componente lineal se limita entre cero y su máximo. Los indicadores
-ausentes no dan puntos y no se redistribuyen. Porcentajes en puntos porcentuales.
-Guardar los aportes, restar penalizaciones y limitar a 0-100.
+Cada aporte varía linealmente entre los dos extremos indicados, con piso
+cero y techo igual a su peso. Porcentajes en puntos porcentuales.
+`sources.score_scales` guarda los extremos y el peso de cada indicador;
+`score_parts` guarda puntos sin reponderar (4 decimales), nulo si falta el
+indicador, y las dos penalizaciones. `score_total` refleja `score`.
 
 | Bloque | Puntos máximos | Escala desde cero hasta máximo |
 |---|---:|---|
-| Valoración | 15 + 15 + 10 | P/U 20 a 5; P/B 2,5 a 0,5; margen Graham 0 a 40% |
-| Calidad | 25 + 10 | ROE 0 a 20%; FCF yield 0 a 10% (bancos: yield dividendos 0 a 8%) |
+| Valoración | 16 + 10 + 8 + 6 | P/U 22 a 6; EV/EBITDA 14 a 5; P/B 3,5 a 0,7; margen Graham 0 a 35% |
+| Valoración bancaria | 21 + 13 + 6 | P/U, P/B y margen Graham en las mismas escalas; sin EV/EBITDA |
+| Calidad | 25 + 10 | ROE 0 a 20%; FCF yield 0 a 10% (bancos y Retail + Banco: yield de dividendos TTM 0 a 7%) |
 | Solidez y crecimiento | 10 + 10 + 5 | deuda neta/EBITDA 5 a 0 (bancos: patrimonio/activos 0 a 10%); YoY utilidad 0 a 20%; YoY ingresos 0 a 10% |
 
-Restar 25 por pérdida TTM y 15 por deuda neta/EBITDA >4 o deuda neta
-positiva con EBITDA no positivo. Desempate por ticker. Sin datos esenciales,
-score nulo. Guardar tendencia trimestral disponible sin inventar historia.
+- Si ROE < 8%, limitar el aporte P/B a 4 puntos (6,5 en bancos). No reducir
+  un aporte que ya sea menor ni cambiar la cobertura. Un ROE ausente no es 0%.
+- Retail + Banco (RIPLEY y FALABELLA) conserva los múltiplos y deuda de una
+  empresa no bancaria. Su FCF es informativo porque incluye colocaciones y
+  depósitos. Sin dividendos válidos no se vuelve al FCF. Revalorización en
+  CENCOMALLS, MALLPLAZA y PARAUCO es contexto, no una penalización.
+- `cobertura_score_pct` = suma de pesos con datos sobre 100. Un resultado
+  de cero cuenta; un dato ausente no. Con cobertura global ≥ 65%, dividir
+  los puntos de cada bloque por su propio peso disponible y multiplicar por
+  100. Bloque vacío: nulo. Total base = 100 × suma de puntos / cobertura,
+  no el promedio de bloques. Si faltan ambos crecimientos, 51 de 85 son
+  60 puntos base. Con cobertura < 65%: `COBERTURA_INSUFICIENTE`, REVISAR,
+  sin total ni sub-scores. Otros errores esenciales también impiden el total.
+- Restar después de normalizar: 25 por pérdida TTM y, en no bancos,
+  `min(15, max(0, 6 × (DN/EBITDA − 3,5)))` por deuda. A 3,5x son 0; a 4x,
+  3; a 6x o más, 15. Si el EBITDA no es positivo y la deuda neta sí, restar
+  15 en lugar de usar el múltiplo. El aviso `ALTA_DEUDA` mantiene el umbral
+  de 4x, independiente de la escala de puntos. Limitar el total a 0–100,
+  redondear a dos decimales y desempatar por ticker.
 
 ## Controles derivados del piloto (15-12-2026)
 

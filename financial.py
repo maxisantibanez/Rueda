@@ -25,43 +25,74 @@ def resolve_shares(yahoo, balance, override, warnings):
     return yahoo, "sharesOutstanding" if yahoo else None, delta
 
 
+MIN_COVERAGE = 65
+
+
+def debt_penalty(m):
+    if m.get("ebitda_ttm") is not None and m["ebitda_ttm"] <= 0 and (m.get("net_debt") or 0) > 0:
+        return -15
+    return -round(min(15, max(0, ((m.get("leverage") or 0) - 3.5) * 6)), 4)
+
+
 def score(m, bank, flags):
-    available = 0
-
-    def points(field, start, end, weight):
-        nonlocal available
-        value = m[field]
-        if value is None:
-            return 0
-        available += weight
-        return round(weight * min(1, max(0, (value - start) / (end - start))), 4)
-
-    parts = {
-        "pe": points("pe", 20, 5, 15), "pb": points("pb", 2.5, .5, 15),
-        "graham": points("margin", 0, 40, 10), "roe": points("roe", 0, 20, 25),
-        "income_yoy": points("income_yoy", 0, 20, 10),
-        "revenue_yoy": points("revenue_yoy", 0, 10, 5),
-        "loss": -25 if "UTILIDAD_NEGATIVA" in flags else 0,
-        "debt": -15 if "ALTA_DEUDA" in flags else 0,
-    }
-    if bank:
-        parts["dividends"] = points("dividend_yield_ttm_pct", 0, 8, 10)
-        capital = ratio(m["equity"], m["assets"], 100)
-        if capital is not None:
-            available += 10
-        parts["capital"] = min(10, max(0, capital or 0))
+    # Each rule records the input and the two endpoints for the published audit.
+    valuation = {"pe": (m["pe"], 22, 6, 21 if bank else 16)}
+    if not bank:
+        valuation["ev_ebitda"] = (m["ev_ebitda"], 14, 5, 10)
+    valuation["pb"] = (m["pb"], 3.5, .7, 13 if bank else 8)
+    valuation["graham"] = (m["margin"], 0, 35, 6)
+    quality = {"roe": (m["roe"], 0, 20, 25)}
+    if bank or m.get("industry_tag") == "Retail + Banco":
+        quality["dividends"] = (m.get("dividend_yield_ttm_pct"), 0, 7, 10)
     else:
-        parts["fcf"] = points("fcf_yield", 0, 10, 10)
-        parts["leverage"] = points("leverage", 5, 0, 10)
-    valuation = sum(parts[k] for k in ("pe", "pb", "graham"))
-    quality = parts["roe"] + parts["dividends" if bank else "fcf"]
-    strength = parts["income_yoy"] + parts["revenue_yoy"] + parts["capital" if bank else "leverage"]
-    m["score_valoracion"] = round(valuation * 100 / 40, 2)
-    m["score_calidad"] = round(quality * 100 / 35, 2)
-    m["score_solidez_crecimiento"] = round(strength * 100 / 25, 2)
-    m["cobertura_score_pct"] = available
+        quality["fcf"] = (m["fcf_yield"], 0, 10, 10)
+    strength = {}
+    if bank:
+        strength["capital"] = (ratio(m["equity"], m["assets"], 100), 0, 10, 10)
+    else:
+        strength["leverage"] = (m["leverage"], 5, 0, 10)
+    strength["income_yoy"] = (m["income_yoy"], 0, 20, 10)
+    strength["revenue_yoy"] = (m["revenue_yoy"], 0, 10, 5)
+
+    parts, scales, blocks = {}, {}, {}
+    for name, rules in (("score_valoracion", valuation), ("score_calidad", quality),
+                        ("score_solidez_crecimiento", strength)):
+        earned = available = 0
+        for key, (value, start, end, weight) in rules.items():
+            scales[key] = (start, end, weight)
+            if value is None:
+                parts[key] = None
+                continue
+            available += weight
+            fraction = min(1, max(0, (value - start) / (end - start)))
+            if key == "pb" and m["roe"] is not None and m["roe"] < 8:
+                fraction = min(.5, fraction)
+            parts[key] = round(weight * fraction, 4)
+            earned += parts[key]
+        blocks[name] = (earned, available)
+
+    coverage = sum(weight for _, weight in blocks.values())
+    m["cobertura_score_pct"] = coverage
+    m.setdefault("sources", {})["score_scales"] = scales
+    for name, (earned, available) in blocks.items():
+        m[name] = round(100 * earned / available, 2) if available and coverage >= MIN_COVERAGE else None
+    parts["loss"] = -25 if "UTILIDAD_NEGATIVA" in flags else 0
+    parts["debt"] = 0 if bank else debt_penalty(m)
     m["score_parts"] = parts
-    return round(max(0, min(100, sum(parts.values()))), 2)
+    if coverage < MIN_COVERAGE:
+        return None
+    base = 100 * sum(earned for earned, _ in blocks.values()) / coverage
+    return round(max(0, min(100, base + parts["loss"] + parts["debt"])), 2)
+
+
+def apply_score(m, bank):
+    total = score(m, bank, m["financial_alerts"])
+    if total is None:
+        m["status"] = "REVISAR"
+        for key in ("data_alerts", "alerts"):
+            if "COBERTURA_INSUFICIENTE" not in m[key]:
+                m[key].append("COBERTURA_INSUFICIENTE")
+    m["score"] = None if m["status"] == "REVISAR" else total
 
 
 def calculate(m, facts, dates, today, bank, holding, override, errors, warnings):
@@ -197,7 +228,5 @@ def calculate(m, facts, dates, today, bank, holding, override, errors, warnings)
     m["financial_alerts"] = flags
     m["alerts"] = errors + warnings + flags
     m["status"] = "REVISAR" if errors else "PARCIAL" if warnings else "VERIFICADO"
-    total_score = score(m, bank, flags)
-    if not errors:
-        m["score"] = total_score
+    apply_score(m, bank)
     return m

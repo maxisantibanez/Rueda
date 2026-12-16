@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Menu, RefreshCw, X } from "lucide-react";
+import { Guide } from "./education";
 
 export type Num = number | null;
 export type Run = { captured: string; fx: Num; fx_source: string; fx_date: string };
@@ -71,8 +72,8 @@ export type Detail = Stock & {
   dividends: { payment: string; amount: number; symbol: string; description: string }[];
   sector_count: number;
   medians: Record<string, Num>;
-  score_parts: Record<string, number>;
-  sources: Record<string, unknown>;
+  score_parts: Record<string, Num>;
+  sources: Record<string, unknown> & { score_scales?: Record<string, [number, number, number]> };
 };
 export const num = (v: Num | undefined, d = 2, min = d) =>
   v == null ? "—" : v.toLocaleString("es-CL", { maximumFractionDigits: d, minimumFractionDigits: min });
@@ -353,6 +354,7 @@ export function Header({
               />
             );
           })}
+          <Guide />
         </nav>
         <div className="actions flex items-center gap-2" title={`Última actualización: ${stamp}`}>
           <Update refresh={refresh} locked={locked} />

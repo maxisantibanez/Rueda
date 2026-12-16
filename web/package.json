@@ -7,6 +7,7 @@
     "start": "next start --hostname 127.0.0.1"
   },
   "dependencies": {
+    "@floating-ui/react": "^0.27.20",
     "@libsql/client": "^0.18.0",
     "lucide-react": "^0.562.0",
     "next": "^16.0.0",
