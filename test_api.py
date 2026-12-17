@@ -29,6 +29,7 @@ class LocalApiTests(unittest.TestCase):
     def test_snapshot_and_notes(self):
         item = self.client.get("/api/stocks").json()["stocks"][0]
         self.assertEqual(item["price"], 100)
+        self.assertIsNone(item["liquidity"])
         self.assertFalse(item["elegible_ranking"])
         path = "/api/stocks/CHILE/notes"
         for body in ("**tesis**", "revisión"):
@@ -38,6 +39,26 @@ class LocalApiTests(unittest.TestCase):
             self.assertEqual((detail["body"], detail["tracking"]), (body, "En estudio"))
         self.assertEqual(self.client.put(path, json={"body": "", "tracking": "otro"}).status_code, 422)
         self.assertEqual(self.client.get("/api/stocks/INVALID").status_code, 404)
+
+    def test_liquidity_on_both_surfaces(self):
+        with closing(sqlite3.connect(api.DATABASE)) as db, db:
+            db.execute("UPDATE metrics SET sources=?", ('{"liquidity":{"turnover_30_mm":0}}',))
+        item = self.client.get("/api/stocks").json()["stocks"][0]
+        self.assertNotIn("sources", item)
+        self.assertEqual(item["liquidity"], {"turnover_30_mm": 0})
+        self.assertEqual(self.client.get("/api/stocks/CHILE").json()["liquidity"], item["liquidity"])
+
+    def test_ex_dates_are_not_payments(self):
+        with closing(sqlite3.connect(api.DATABASE)) as db, db:
+            db.execute("UPDATE metrics SET sources=?",
+                       ('{"yahoo_ex_dividends":[{"ex_date":"2026-09-30","amount":3.5}]}',))
+        listing = self.client.get("/api/stocks").json()["stocks"][0]
+        self.assertTrue(listing["has_ex_dividends"])
+        self.assertNotIn("sources", listing)
+        detail = self.client.get("/api/stocks/CHILE").json()
+        self.assertEqual(detail["sources"]["yahoo_ex_dividends"][0]["amount"], 3.5)
+        self.assertEqual(detail["dividends"], [])
+        self.assertIsNone(detail["dividend_yield_ttm_pct"])
 
     def test_update(self):
         with patch.object(api, "ROOT", api.DATABASE.parent), patch("api.subprocess.run") as run:

@@ -5,7 +5,7 @@ import random
 import sqlite3
 import time
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -14,6 +14,7 @@ import requests
 import yfinance as yf
 
 import dividendera
+from turso import ensure_price_columns
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -78,6 +79,20 @@ def normalize(field, raw, currency, rate):
     return currency, float(Decimal(str(raw)) * Decimal(str(rate))) if rate else None
 
 
+def market_history(history):
+    amounts, events = {}, []
+    if history is not None and "Volume" in history:
+        amounts = {day.date(): float(close * volume)
+                   for day, close, volume in history[["Close", "Volume"]].itertuples(name=None)
+                   if math.isfinite(close) and close > 0 and math.isfinite(volume) and volume >= 0}
+    if history is not None and "Dividends" in history:
+        # Yahoo dates are ex-dates. The event currency is not necessarily the quote currency.
+        events = [{"ex_date": day.date().isoformat(), "amount": float(v)}
+                  for day, v in history["Dividends"].sort_index(ascending=False).items()
+                  if math.isfinite(v) and v > 0]
+    return amounts, events
+
+
 def capture(db, symbol, stamp, rate, history_period="1mo"):
     bank, expected = db.execute("SELECT es_banco,expected_currency FROM companies WHERE ticker=?",
                                 (symbol,)).fetchone()
@@ -89,13 +104,24 @@ def capture(db, symbol, stamp, rate, history_period="1mo"):
     if info.get("currency") != "CLP":
         raise ValueError("Cotizacion CLP no verificada")
     history = retry(symbol + " history", lambda: yf.Ticker(symbol).history(
-        period=history_period, auto_adjust=False, actions=False))
+        period=history_period, auto_adjust=False, actions=True))
     if history is not None:
-        closes = history["Close"].dropna()
+        # A manual refresh can include today's partial candle; this is a closing-price screener.
+        local = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/Santiago"))
+        cutoff = local.date() - timedelta(days=1) if local.hour < 17 else local.date()
+        history = history[history.index.date <= cutoff]
+        history = history[history["Close"].gt(0)]
+        closes = history["Close"]
+        rows = history.reindex(columns=["Close", "Volume", "Stock Splits"])
         with db:
-            db.executemany("INSERT INTO prices VALUES (?,?,?,?) ON CONFLICT(ticker,day) "
-                           "DO UPDATE SET close_clp=excluded.close_clp,captured=excluded.captured",
-                           [(symbol, d.date().isoformat(), float(v), stamp) for d, v in closes.items()])
+            db.executemany("""INSERT INTO prices(ticker,day,close_clp,captured,volume,split)
+                VALUES (?,?,?,?,?,?) ON CONFLICT(ticker,day) DO UPDATE SET
+                close_clp=excluded.close_clp,captured=excluded.captured,
+                volume=excluded.volume,split=excluded.split""",
+                [(symbol, d.date().isoformat(), float(v), stamp,
+                  int(volume) if math.isfinite(volume) and volume >= 0 else None,
+                  float(split) if math.isfinite(split) else None)
+                 for d, v, volume, split in rows.itertuples(name=None)])
         if not closes.empty:
             logging.info("%s history=%s %s cierre=%s CLP", symbol, list(history),
                          closes.index[-1].date(), closes.iloc[-1])
@@ -129,6 +155,7 @@ def capture(db, symbol, stamp, rate, history_period="1mo"):
                                      len(series), raw, unit, clp)
                 if len(series) < 4 or series.index[0] != frame.columns[0]:
                     logging.warning("%s cobertura parcial: %s", symbol, field)
+    return market_history(history)
 
 
 def audit(db, stamp):
@@ -177,6 +204,7 @@ def main():
     stamp = now.isoformat()
     with closing(sqlite3.connect(DATA / "bolsa_santiago.db")) as db:
         db.executescript((ROOT / "schema.sql").read_text(encoding="utf8"))
+        ensure_price_columns(db)
         fx = dollar(today)
         logging.info("%s CLP/USD=%s fecha=%s fuente=%s", stamp, *fx)
         with db:

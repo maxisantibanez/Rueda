@@ -6,8 +6,18 @@ import { Guide } from "./education";
 
 export type Num = number | null;
 export type Run = { captured: string; fx: Num; fx_source: string; fx_date: string };
+export type Liquidity = {
+  as_of: string | null;
+  last_trade: string | null;
+  days_since_trade: Num;
+  turnover_30_mm?: number;
+  turnover_90_mm?: number;
+  presence_90_pct?: number;
+};
 export type Stock = {
   locked?: boolean;
+  liquidity?: Liquidity | null;
+  has_ex_dividends?: boolean;
   ticker: string;
   nemo: string;
   sector: string;
@@ -73,7 +83,23 @@ export type Detail = Stock & {
   sector_count: number;
   medians: Record<string, Num>;
   score_parts: Record<string, Num>;
-  sources: Record<string, unknown> & { score_scales?: Record<string, [number, number, number]> };
+  sources: Record<string, unknown> & {
+    score_scales?: Record<string, [number, number, number]>;
+    yahoo_ex_dividends?: { ex_date: string; amount: number }[];
+    stake?: {
+      ticker: string;
+      ownership_date: string;
+      ownership_pct: number;
+      held_shares?: number;
+      source: string;
+      price_date: string;
+      parent_price: number;
+      asset_price: number;
+      asset_shares: number;
+      gross_per_share: number;
+      discount_pct: number;
+    };
+  };
 };
 export const num = (v: Num | undefined, d = 2, min = d) =>
   v == null ? "—" : v.toLocaleString("es-CL", { maximumFractionDigits: d, minimumFractionDigits: min });
@@ -293,12 +319,14 @@ export function Header({
   run,
   refresh,
   following = false,
+  simulator = false,
   locked = false,
   follow,
 }: {
   run: Run;
   refresh: () => void;
   following?: boolean;
+  simulator?: boolean;
   locked?: boolean;
   follow?: (v: boolean) => void;
 }) {
@@ -332,7 +360,7 @@ export function Header({
         <nav id="nav" aria-label="Secciones" className={`switch ${open ? "open" : ""}`}>
           {[false, true].map((v) => {
             const props = {
-              className: following === v ? "active" : "",
+              className: !simulator && following === v ? "active" : "",
               children: v ? "Seguimiento" : "Screener",
             };
             return follow ? (
@@ -348,12 +376,20 @@ export function Header({
             ) : (
               <Link
                 key={+v}
-                aria-current={!v ? "page" : undefined}
+                aria-current={!v && !simulator ? "page" : undefined}
                 href={v ? "/?seguimiento" : "/"}
                 {...props}
               />
             );
           })}
+          <Link
+            href="/simulador"
+            className={simulator ? "active" : ""}
+            aria-current={simulator ? "page" : undefined}
+            onClick={() => setOpen(false)}
+          >
+            Simulador
+          </Link>
           <Guide />
         </nav>
         <div className="actions flex items-center gap-2" title={`Última actualización: ${stamp}`}>

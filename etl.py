@@ -5,14 +5,15 @@ import logging
 import random
 import sqlite3
 import time
+from collections import Counter
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import dividendera
 from financial import apply_score, calculate, ratio
 from pilot import DATA, ROOT, capture, dollar
-from turso import Turso, restore_history, upload
+from turso import Turso, ensure_price_columns, restore_history, upload
 
 EXTRA_COLUMNS = {
     "roe_method": "TEXT", "data_alerts": "TEXT", "financial_alerts": "TEXT",
@@ -20,10 +21,24 @@ EXTRA_COLUMNS = {
     "score_solidez_crecimiento": "REAL", "cobertura_score_pct": "INTEGER",
     "score_total": "REAL GENERATED ALWAYS AS (score) VIRTUAL",
 }
+MARKET_REFERENCES = ("CHILE.SN", "COPEC.SN", "FALABELLA.SN", "SQM-B.SN")
+STAKES_CHECKED = date(2026, 12, 17)
+STAKES = {
+    "ALMENDRAL.SN": {
+        "ticker": "ENTEL.SN", "ownership_date": "2026-06-30", "ownership_pct": 54.86,
+        "held_shares": 165_674_102,
+        "source": "https://informacioncorporativa.entel.cl/inversionistas/informacion-bursatil",
+    },
+    "ANTARCHILE.SN": {
+        "ticker": "COPEC.SN", "ownership_date": "2026-09-30", "ownership_pct": 60.82,
+        "source": "https://www.empresascopec.cl/wp-content/uploads/2026/11/Estados_financieros_PDF90690000_202609.pdf",
+    },
+}
 
 
 def migrate(db):
     db.executescript((ROOT / "schema.sql").read_text(encoding="utf8"))
+    ensure_price_columns(db)
     columns = {r[1] for r in db.execute("PRAGMA table_xinfo(metrics)")}
     with db:
         for name, kind in EXTRA_COLUMNS.items():
@@ -90,6 +105,60 @@ def process(db, company, stamp, today, errors):
     dividends(db, m, today, warnings)
     return calculate(m, facts, dates, today, int(company["es_banco"]), int(company["es_holding"]),
                      company["acciones_totales_override"], errors, warnings)
+
+
+def market_sessions(turnovers, today):
+    # Two actively traded references prevent one stale series or holiday from setting the calendar.
+    counts = Counter(day for ticker in MARKET_REFERENCES for day, amount in turnovers.get(ticker, {}).items()
+                     if day <= today and amount > 0)
+    return sorted(day for day, count in counts.items() if count >= 2)[-90:]
+
+
+def liquidity(amounts, sessions, today):
+    last = max((day for day, amount in amounts.items() if amount > 0 and day <= today), default=None)
+    result = {"last_trade": last.isoformat() if last else None,
+              "days_since_trade": (today - last).days if last else None,
+              "as_of": sessions[-1].isoformat() if sessions else None}
+    for window in (30, 90):
+        days = sessions[-window:]
+        # A missing quote is unknown, unlike a reported zero-volume session.
+        if len(days) != window or not all(day in amounts for day in days):
+            continue
+        result[f"turnover_{window}_mm"] = sum(amounts[day] for day in days) / window / 1_000_000
+        if window == 90:
+            result["presence_90_pct"] = 100 * sum(amounts[day] > 0 for day in days) / window
+    return result
+
+
+def add_stakes(db, results, turnovers, today):
+    # Gross exposure only: consolidated debt includes the subsidiary, not just the parent.
+    metrics = {m["ticker"]: m for m in results}
+    for parent, stake in STAKES.items():
+        child = stake["ticker"]
+        holding, asset = metrics.get(parent), metrics.get(child)
+        if not holding or not asset or holding["captured"] != asset["captured"]:
+            continue
+        if today < STAKES_CHECKED or (today - date.fromisoformat(stake["ownership_date"])).days > 365:
+            continue
+        if any(not m.get("shares") or m["status"] == "REVISAR" for m in (holding, asset)):
+            continue
+        left, right = turnovers.get(parent, {}), turnovers.get(child, {})
+        common = max((d for d in left.keys() & right.keys()
+                      if left[d] > 0 and right[d] > 0 and d <= today), default=None)
+        if not common or (today - common).days > 7:
+            continue
+        prices = dict(db.execute("""SELECT ticker,close_clp FROM prices
+            WHERE ticker IN (?,?) AND captured=? AND day=?""",
+            (parent, child, holding["captured"], common.isoformat())))
+        if len(prices) != 2:
+            continue
+        shares = stake.get("held_shares", asset["shares"] * stake["ownership_pct"] / 100)
+        gross = prices[child] * shares / holding["shares"]
+        holding["sources"]["stake"] = {
+            **stake, "price_date": common.isoformat(), "parent_price": prices[parent],
+            "asset_price": prices[child], "asset_shares": asset["shares"],
+            "gross_per_share": gross, "discount_pct": 100 * (1 - prices[parent] / gross),
+        }
 
 
 def save(db, result):
@@ -168,16 +237,18 @@ def run(db, force=False, recalculate=False):
             raise RuntimeError("No hay una corrida publicada para recalcular.")
         today = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/Santiago")).date()
         with db:
+            # A publication predating a catalog expansion has no inputs for the new tickers.
             for company in companies:
                 key = (stamp, company["ticker"])
                 row = db.execute("SELECT sources,alerts FROM metrics WHERE captured=? AND ticker=?", key).fetchone()
                 if not row:
-                    raise ValueError(f"Corrida incompleta: {key}")
+                    continue
                 errors = [s for s in json.loads(row[1]) if s.startswith("CAPTURA:")]
                 result = process(db, company, stamp, today, errors)
                 previous = json.loads(row[0] or "{}")
-                if "retry" in previous:
-                    result["sources"]["retry"] = previous["retry"]
+                for field in ("retry", "liquidity", "yahoo_ex_dividends", "stake"):
+                    if field in previous:
+                        result["sources"][field] = previous[field]
                 result.setdefault("score", None)
                 fields = [k for k in result if k not in ("captured", "ticker")]
                 updates = ",".join(f"{k}=?" for k in fields)
@@ -199,24 +270,35 @@ def run(db, force=False, recalculate=False):
             es_banco=excluded.es_banco,es_holding=excluded.es_holding,
             expected_currency=excluded.expected_currency""", companies)
         db.execute("INSERT INTO runs VALUES (?,?,?,?)", (stamp, *fx))
+    turnovers, results = {}, []
     for i, company in enumerate(companies):
         if i:
             time.sleep(random.uniform(1.5, 2))
         ticker = company["ticker"]
         errors = []
+        events = []
         try:
-            capture(db, ticker, stamp, fx[0], "5y")
+            turnovers[ticker], events = capture(db, ticker, stamp, fx[0], "5y")
         except Exception as exc:
             logging.exception("%s captura", ticker)
             errors.append(f"CAPTURA: {exc}")
         try:
             dividendera.update(db, ticker, company["nemo"], now, today.isoformat(), force)
             result = process(db, company, stamp, today, errors)
+            if not result["dividend_capture"] and events:
+                result["sources"]["yahoo_ex_dividends"] = events
         except Exception as exc:
             logging.exception("%s proceso", ticker)
             result = dict(ticker=ticker, captured=stamp, status="REVISAR", alerts=errors + [str(exc)])
-        save(db, result)
+        results.append(result)
         print(i + 1, ticker, result["status"], result["alerts"], flush=True)
+    sessions = market_sessions(turnovers, today)
+    add_stakes(db, results, turnovers, today)
+    for result in results:
+        amounts = turnovers.get(result["ticker"])
+        if amounts:
+            result.setdefault("sources", {})["liquidity"] = liquidity(amounts, sessions, today)
+        save(db, result)
     if not db.execute("SELECT 1 FROM metrics WHERE captured=? AND elegible_ranking=1", (stamp,)).fetchone():
         raise RuntimeError("Sin acciones elegibles. Se conserva la publicación anterior.")
     with db:

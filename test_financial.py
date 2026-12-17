@@ -1,10 +1,82 @@
 import sqlite3
 import unittest
-from datetime import date
+from contextlib import closing
+from datetime import date, timedelta
+from unittest.mock import patch
 
-from etl import ROOT, dividends, rescore_turso, save
+import pandas as pd
+
+from etl import ROOT, add_stakes, dividends, liquidity, market_sessions, migrate, rescore_turso, save
 from financial import apply_score, calculate, resolve_shares, score
+from pilot import capture
 from test_turso import InMemoryDestination
+
+
+class LiquidityTests(unittest.TestCase):
+    @patch("pilot.yf.Ticker")
+    def test_capture_excludes_intraday_price_and_turnover(self, ticker):
+        source = ticker.return_value
+        source.info = {"currency": "CLP", "financialCurrency": "CLP", "sharesOutstanding": 10}
+        source.history.return_value = pd.DataFrame(
+            {"Close": [100.5, 103, 108], "Volume": [20, 0, 9], "Dividends": [1.5, 0, 5]},
+            index=pd.date_range("2026-12-15", periods=3, tz="America/Santiago"))
+        with closing(sqlite3.connect(":memory:")) as db, patch("pilot.FIELDS", {}):
+            migrate(db)
+            stamp = "2026-12-17T18:30:00+00:00"
+            db.execute("INSERT INTO runs(captured) VALUES (?)", (stamp,))
+            amounts, events = capture(db, "CHILE.SN", stamp, 1000)
+            self.assertEqual(amounts, {date(2026, 12, 15): 2010, date(2026, 12, 16): 0})
+            self.assertEqual(events, [{"ex_date": "2026-12-15", "amount": 1.5}])
+            self.assertEqual(db.execute("SELECT max(day) FROM prices").fetchone(), ("2026-12-16",))
+
+    def test_trading_calendar_and_zero_volume(self):
+        today = date(2026, 12, 17)
+        days = [today - timedelta(days=i) for i in range(90)]
+        amounts = {day: 100_000_000 if i >= 9 else 0 for i, day in enumerate(days)}
+        reference = {d: 1 for d in days}
+        other = {**reference, today - timedelta(days=100): 1}
+        future = today + timedelta(days=1)
+        sessions = market_sessions({"COPEC.SN": {**reference, future: 1},
+                                    "CHILE.SN": {**other, future: 1}}, today)
+        self.assertEqual(sessions, sorted(days))
+        m = liquidity({**amounts, future: 1}, sessions, today)
+        self.assertEqual(m["days_since_trade"], 9)
+        self.assertEqual(m["turnover_30_mm"], 70)
+        self.assertEqual(m["turnover_90_mm"], 90)
+        self.assertEqual(m["presence_90_pct"], 90)
+
+    def test_missing_window_is_not_zero(self):
+        today = date(2026, 12, 17)
+        sessions = [today - timedelta(days=i) for i in reversed(range(90))]
+        m = liquidity({day: 0 for day in sessions[1:]}, sessions, today)
+        self.assertEqual(m["turnover_30_mm"], 0)
+        self.assertNotIn("turnover_90_mm", m)
+        self.assertNotIn("presence_90_pct", m)
+        self.assertIsNone(m["last_trade"])
+        self.assertNotIn("turnover_30_mm", liquidity({}, [], today))
+
+
+class StakeTests(unittest.TestCase):
+    def test_only_recent_common_trades_and_known_ownership(self):
+        today = date(2026, 12, 17)
+        common = today - timedelta(days=6)
+        parent, child = "ALMENDRAL.SN", "ENTEL.SN"
+        amounts = {parent: {today: 0, common: 1000}, child: {today: 200, common: 500}}
+        rows = [dict(ticker=t, captured="a", status="PARCIAL", shares=n, sources={})
+                for t, n in [(parent, 18_017_579_131), (child, 302_017_113)]]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE prices(ticker,day,close_clp,captured)")
+            db.executemany("INSERT INTO prices VALUES (?,?,?,'a')", [
+                (parent, common.isoformat(), 42.98), (child, common.isoformat(), 5950),
+                (parent, today.isoformat(), 42.98), (child, today.isoformat(), 6300)])
+            for day in [today - timedelta(days=1), today + timedelta(days=2)]:
+                add_stakes(db, rows, amounts, day)
+                self.assertNotIn("stake", rows[0]["sources"])
+            add_stakes(db, rows, amounts, today)
+            result = rows[0]["sources"]["stake"]
+            self.assertEqual(result["price_date"], common.isoformat())
+            self.assertAlmostEqual(result["gross_per_share"], 54.71106, places=5)
+            self.assertAlmostEqual(result["discount_pct"], 21.4418, places=4)
 
 
 class FinancialTests(unittest.TestCase):

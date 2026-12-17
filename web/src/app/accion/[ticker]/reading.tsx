@@ -1,4 +1,6 @@
-import { type Detail, type Num, num } from "../../market";
+import Link from "next/link";
+import { type Detail, type Num, date, money, num, pct } from "../../market";
+import { liquidityBand } from "../../universe";
 
 const alerts: Record<string, string> = {
   COBERTURA_INSUFICIENTE: "Los datos disponibles no cubren el 65% del score.",
@@ -8,7 +10,7 @@ const alerts: Record<string, string> = {
     "Yahoo informa más acciones que el balance. Comprueba si hubo un aumento de capital.",
   MULTI_SERIE_O_DIFERENCIA_ACCIONES:
     "Las fuentes discrepan sobre el total de acciones. Puede haber varias series.",
-  SIN_DIVIDENDERA: "Falta el historial de dividendos. Esto no implica que no haya pagos.",
+  SIN_DIVIDENDERA: "Dividendera no confirmó el historial de pagos. Esto no implica que no haya dividendos.",
   SIN_YIELD_CALENDARIO: "Falta el rendimiento del año calendario.",
   DIVIDENDOS_VENCIDOS: "El historial de dividendos no está al día.",
   MONEDA_DIVIDENDO_NO_CLP: "Hay dividendos cuya moneda no se pudo confirmar en pesos.",
@@ -106,6 +108,8 @@ function earnings(s: Detail) {
 }
 
 function debt(s: Detail) {
+  if (s.es_holding)
+    return "El balance consolidado incluye filiales. Revisa por separado la deuda de la matriz y los dividendos que recibe para pagarla.";
   if (s.es_banco)
     return "En un banco los depósitos financian los créditos; revisa el capital y la morosidad en vez de deuda sobre EBITDA.";
   if (s.ebitda_ttm != null && s.ebitda_ttm <= 0 && (s.net_debt ?? 0) > 0)
@@ -125,8 +129,18 @@ function review(s: Detail) {
     checks.push(
       "separa la tienda del banco porque los créditos y depósitos alteran el flujo de caja consolidado",
     );
-  if (s.es_holding)
+  if (s.nemo === "ALMENDRAL" || s.nemo === "ANTARCHILE")
+    checks.push(
+      "compara el valor de su participación con la capitalización del holding, descontando la deuda neta de la matriz. El margen Graham no mide ese descuento",
+    );
+  else if (s.es_holding)
     checks.push("comprueba si el holding suele cotizar con descuento frente al valor de sus inversiones");
+  if (s.sector === "Construcción")
+    checks.push("contrasta la cartera de obras contratadas con los márgenes y el efectivo cobrado");
+  if (s.sector === "Pesca y acuicultura")
+    checks.push("revisa los precios de exportación y cómo los costos sanitarios afectan el margen");
+  if (s.sector === "Previsión")
+    checks.push("separa los ingresos por comisiones del rendimiento de las inversiones propias");
   if (s.data_alerts.includes("MULTI_SERIE_O_DIFERENCIA_ACCIONES"))
     checks.push("verifica si el balance suma dos series de acciones con precios distintos");
   if (["COPEC", "SQM-B", "CMPC", "CAP"].includes(s.nemo))
@@ -149,6 +163,9 @@ function review(s: Detail) {
 }
 
 export function QuickReading({ s }: { s: Detail }) {
+  const stake = s.sources.stake;
+  const underlying = s.nemo === "ALMENDRAL" ? "ENTEL" : s.nemo === "ANTARCHILE" ? "COPEC" : null;
+  const liq = s.liquidity;
   return (
     <article className="quickReading mb-4">
       <h2>Lectura rápida en palabras simples</h2>
@@ -164,6 +181,81 @@ export function QuickReading({ s }: { s: Detail }) {
             <dd>{text}</dd>
           </div>
         ))}
+        {underlying && (
+          <div>
+            <dt>Participación</dt>
+            <dd>
+              {stake ? (
+                <>
+                  Al {date(stake.price_date)}, cada acción de {s.nemo} cotizaba a {money(stake.parent_price)}{" "}
+                  y representaba {money(stake.gross_per_share)} en {underlying}.{" "}
+                  <strong>
+                    {stake.discount_pct >= 0 ? "Descuento bruto" : "Prima bruta"} de{" "}
+                    {pct(Math.abs(stake.discount_pct))}.
+                  </strong>{" "}
+                  No incluye otros activos, deuda, impuestos ni gastos de la matriz.
+                  <details className="my-2">
+                    <summary className="underline">Ver cálculo y fuente</summary>
+                    <p className="hint mt-2">
+                      Participación al {date(stake.ownership_date)}: {pct(stake.ownership_pct)} según{" "}
+                      <a className="underline" href={stake.source} target="_blank" rel="noreferrer">
+                        {underlying}
+                      </a>
+                      . Se usa el último cierre con volumen positivo en ambas acciones.
+                    </p>
+                    <p>
+                      {stake.held_shares
+                        ? `${num(stake.held_shares, 0)} acciones de ${underlying}`
+                        : `(${num(stake.asset_shares, 0)} × ${pct(stake.ownership_pct)})`}{" "}
+                      × {money(stake.asset_price)} / {num(s.shares, 0)} = {money(stake.gross_per_share)}.
+                    </p>
+                    <p className="hint">
+                      La diferencia se calcula sobre el valor bruto. No es un precio objetivo ni una
+                      rentabilidad esperada.
+                    </p>
+                  </details>
+                </>
+              ) : (
+                <>Sin comparación bruta vigente. </>
+              )}
+              Ambas acciones comparten exposición al mismo negocio.{" "}
+              <Link className="underline" href={`/accion/${underlying}`}>
+                Ver ficha de {underlying}
+              </Link>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Liquidez</dt>
+          <dd>
+            {liq?.turnover_30_mm == null ? (
+              "Sin datos para 30 ruedas."
+            ) : (
+              <>
+                <strong>{liquidityBand(liq.turnover_30_mm)}</strong>: ${num(liq.turnover_30_mm)} millones
+                diarios estimados en 30 ruedas al {date(liq.as_of ?? "")}.
+              </>
+            )}{" "}
+            {liq?.turnover_90_mm != null && (
+              <>
+                En 90 ruedas: ${num(liq.turnover_90_mm)} millones diarios y volumen positivo en el{" "}
+                {pct(liq.presence_90_pct ?? null)} de las ruedas.{" "}
+              </>
+            )}
+            {liq?.last_trade && (
+              <>
+                Última operación informada: {date(liq.last_trade)} ({liq.days_since_trade}{" "}
+                {liq.days_since_trade === 1 ? "día" : "días"} antes de la captura).
+              </>
+            )}
+            {liq && (
+              <p className="hint">
+                Estimación con cierres y volúmenes de Yahoo. Los ceros pueden reflejar retrasos del proveedor.
+                Verifica las puntas de compra y venta con tu corredora.
+              </p>
+            )}
+          </dd>
+        </div>
       </dl>
     </article>
   );

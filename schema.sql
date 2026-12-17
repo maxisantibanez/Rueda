@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE TABLE IF NOT EXISTS prices (
     ticker TEXT REFERENCES companies, day TEXT, close_clp REAL NOT NULL CHECK(close_clp>0),
-    captured TEXT REFERENCES runs, PRIMARY KEY(ticker, day)
+    captured TEXT REFERENCES runs, volume INTEGER, split REAL, PRIMARY KEY(ticker, day)
 );
 CREATE TABLE IF NOT EXISTS snapshots (
     ticker TEXT REFERENCES companies, captured TEXT REFERENCES runs,

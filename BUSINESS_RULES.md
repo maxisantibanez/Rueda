@@ -22,6 +22,61 @@
   anunciados. Conservar moneda e importe publicados, sin reconvertir por
   menciones a USD en la descripción. Rendimiento de año calendario del sitio,
   no TTM ni estimación anualizada.
+- Si no hay captura de Dividendera, mostrar aparte los eventos positivos
+  de `Dividends` de Yahoo de los cinco años consultados, en orden descendente
+  (`sources.yahoo_ex_dividends`). `ex_date` no es `payment`. El importe
+  informado puede estar ajustado y no certifica la moneda de pago. No
+  convertirlo ni incorporarlo a la caché de Dividendera, al yield, al
+  score o a un retorno por pagos. Se mantiene `SIN_DIVIDENDERA`. Una
+  caché vencida conserva su historial y su alerta, sin mezclar fuentes.
+
+## Universo y liquidez
+
+- El catálogo es una selección, no el listado completo de la Bolsa. Los
+  filtros IPSA (31) e IGPA (50, incluye IPSA) usan la [composición pro forma
+  de MSCI para el 1 de septiembre de 2026](https://www.msci.com/downloads/documents/index/resources/proforma-index-constituents.pdf).
+  No usar sus integrantes actuales para simular carteras históricas.
+- Capitalización en millones de CLP: pequeña bajo 100.000, mediana desde
+  100.000 hasta menos de 1.000.000 y grande desde 1.000.000. Son tramos
+  propios, no clasificaciones oficiales. Para varias series se aproxima
+  el total al precio de la serie observada.
+- Hasta las 17:00 en Santiago se excluye la barra del día en curso para
+  no mezclar volúmenes parciales con cierres. Una rueda de referencia exige
+  volumen positivo en al menos dos de CHILE, COPEC, FALABELLA y SQM-B.
+  Es una aproximación, no el calendario oficial. Puede excluir días con
+  fallos comunes del proveedor. `as_of` es la última rueda de referencia;
+  `last_trade` es la última fecha de volumen positivo de esa acción y
+  `days_since_trade` son días corridos hasta la captura.
+- Se guarda `sources.liquidity` con la publicación. `turnover_30_mm` y
+  `turnover_90_mm` son el promedio de cierre CLP × volumen / 1.000.000 en
+  las últimas 30 y 90 ruedas, incluyendo ceros informados. Si faltan filas
+  no se calcula la ventana. `presence_90_pct` es el porcentaje de las 90
+  ruedas con volumen positivo. Los ceros de Yahoo también pueden reflejar
+  retrasos. No equivale al monto efectivo de las operaciones ni garantiza
+  ejecución al precio mostrado.
+- Tramos del promedio de 30 ruedas en MM CLP: muy baja [0,5), baja [5,20),
+  media [20,100), alta [100,1000), muy alta desde 1000. La liquidez no
+  cambia Score v2 ni excluye empresas automáticamente. En un holding, no
+  confundir descuento Graham con descuento sobre el valor de sus inversiones;
+  deuda y caja consolidadas no son las de la matriz individual.
+
+## Participaciones y descuento bruto
+
+- Las participaciones se revisan manualmente en `etl.STAKES`. Consultadas el
+  17-12-2026: [Almendral en Entel](https://informacioncorporativa.entel.cl/inversionistas/informacion-bursatil)
+  (165.674.102 acciones al 30-06-2026) y [AntarChile en Empresas Copec](https://www.empresascopec.cl/wp-content/uploads/2026/11/Estados_financieros_PDF90690000_202609.pdf)
+  (60,82% al 30-09-2026). Usar la cantidad exacta si se conoce, o el
+  porcentaje por las acciones de la filial. No extrapolar antes de la
+  consulta ni a más de un año de la fecha de propiedad.
+- Ambas acciones deben ser elegibles, con acciones vigentes y un día
+  común de volumen positivo en los últimos siete días corridos, inclusive.
+  Usar los dos cierres de esa rueda de la misma captura. Valor bruto por
+  acción = acciones de la filial en poder de la matriz × precio de la
+  filial / acciones de la matriz. Descuento = 100 × (1 − precio de la
+  matriz / valor bruto por acción). Si es negativo, se trata de una prima.
+- `sources.stake` conserva los insumos y el resultado. No es NAV: excluye
+  otras inversiones, caja, deuda, impuestos y gastos de la matriz. No suma
+  dividendos por cobrar ni modifica el Score. No es una proyección.
 
 ## Fase 2: métricas y controles
 
@@ -106,6 +161,50 @@ indicador, y las dos penalizaciones. `score_total` refleja `score`.
   15 en lugar de usar el múltiplo. El aviso `ALTA_DEUDA` mantiene el umbral
   de 4x, independiente de la escala de puntos. Limitar el total a 0–100,
   redondear a dos decimales y desempatar por ticker.
+
+## Simulador histórico
+
+- Comparar el mismo capital inicial en CLP en cada alternativa. Compra al
+  primer cierre común con volumen positivo desde el inicio solicitado; en
+  Graham, estrictamente **después** de la señal. Valorar al último cierre
+  común hasta el final solicitado. Exigir dos ruedas distintas y una
+  distancia máxima de siete días corridos a cada extremo. No reemplazar una
+  empresa elegida por otra si faltan precios. Los tramos de más de siete
+  días sin observaciones comunes se interrumpen en el gráfico.
+- Usar Yahoo `Close` sin ajustes por dividendos. Yahoo puede reexpresar
+  precios anteriores a un split, incluso con `auto_adjust=False`. Excluir
+  ventanas que empiecen antes o en la fecha de un ajuste registrado, incluso
+  si el ajuste es posterior a la salida. No inferir operación ni ausencia de
+  splits en series antiguas sin `volume` o `split`. El volumen no garantiza
+  ejecución ni profundidad. Los precios históricos pueden tener revisiones.
+- Comprar acciones enteras sin reinvertir, mantener el saldo y valorar las
+  acciones al cierre de salida. Sin comisiones, impuestos, inflación, costo de
+  ejecución ni rentabilidad de caja. No es una orden ni un precio alcanzable
+  garantizado. Ganancia por precio = cantidad × (salida − entrada).
+- Los dividendos se separan del gráfico y la comparación por precio. Usar
+  solo la captura vigente de Dividendera. Fecha límite informada `source_date`
+  igual o posterior a la compra y anterior a `payment`, con pago efectivo
+  hasta la salida inclusive. Sin convertir USD ni sumar fechas ex de Yahoo.
+  Un historial ausente, vencido o un pago no verificable impiden comparar
+  los totales con dividendos. Un cero con historial indica que no se
+  encontraron pagos admisibles, no que la fuente sea exhaustiva.
+- El archivo `web/src/lib/graham.json` conserva 125 observaciones de seis
+  informes “Antecedentes Financieros” de la Bolsa de Santiago (enlaces en
+  `url`). Muestra fija de 24 nemotécnicos actuales, con sesgo de supervivencia;
+  no es la composición histórica del IPSA. Para actualizar, guardar cada
+  corte por separado, sin sobrescribir los anteriores. Registrar fecha de
+  balance, publicación de cada emisor y señal posterior al informe. Usar
+  precio de cierre del trimestre, P/U de 12 meses y valor libro por acción
+  del mismo documento. Verificar serie, escala y concordancia del cierre
+  histórico con Yahoo. Omitir filas ambiguas o con denominadores no positivos.
+- EPS estimada = cierre del informe / P/U publicado (redondeado); no usar la
+  utilidad acumulada de un trimestre como si fuera anual. Calcular Graham con
+  ese EPS y el valor libro del informe. Compararlo con el último cierre con
+  volumen hasta la señal (antigüedad máxima siete días). Elegir márgenes
+  **mayores o iguales** al mínimo. Dividir el capital en partes iguales sin
+  rebalanceo. Los plazos de 3, 6 y 12 meses se cuentan desde la señal.
+  No intervienen el Score actual ni los dividendos futuros. Las ventanas
+  pueden solaparse; no son ensayos independientes ni una proyección.
 
 ## Controles derivados del piloto (15-12-2026)
 

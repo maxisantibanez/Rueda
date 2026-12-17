@@ -424,6 +424,7 @@ article {
 }
 .search,
 .tools select,
+.limits select,
 .limits input,
 textarea {
   border: 1px solid var(--line);
@@ -493,10 +494,17 @@ select {
   color: #525252;
   font-size: 12px;
 }
-.limits input {
+.limits input,
+.limits select {
   display: block;
-  width: 125px;
   margin-top: 6px;
+}
+.limits input {
+  width: 125px;
+}
+.limits label,
+.limits select {
+  max-width: 100%;
 }
 .scroll {
   overflow: auto;
@@ -1148,8 +1156,9 @@ textarea,
     width: 100%;
   }
   .tools select {
-    flex: 1;
-    min-width: 158px;
+    flex: 1 1 220px;
+    min-width: 0;
+    max-width: 100%;
   }
   .tools .spacer {
     display: none;
@@ -1209,6 +1218,176 @@ textarea,
   }
   .counts {
     gap: 6px;
+  }
+}
+.simulator {
+  padding-top: clamp(28px, 4vw, 56px);
+}
+.simInputs,
+.simSummary,
+.simTotals {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+}
+.simInputs {
+  grid-template-columns: 1.2fr repeat(4, minmax(0, 1fr));
+  padding: 20px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.simInputs label {
+  color: #525252;
+  font-size: 12px;
+  min-width: 0;
+}
+.simInputs :is(input, select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  margin-top: 7px;
+  padding: 0 13px;
+  background: white;
+  border-radius: 24px;
+  border: 1px solid #d4d4d4;
+  font-size: 14px;
+  color: #171717;
+}
+.simInputs :is(input, select):hover {
+  border-color: #737373;
+}
+.simSummary {
+  margin: 32px 0 42px;
+  padding: 26px 0;
+  border-block: 1px solid var(--line);
+  grid-template-columns: minmax(270px, 0.45fr) minmax(0, 1fr);
+  gap: 4%;
+}
+.simSummary dl {
+  margin: 24px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+}
+.simSummary dt {
+  font-size: 13px;
+  font-weight: 500;
+}
+.seriesA,
+.seriesB {
+  display: inline-block;
+  width: 20px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-top: 2px solid var(--color-accent);
+}
+.seriesB {
+  border-top: 2px dashed #116378;
+}
+.simSummary dd {
+  font-weight: 500;
+  font-size: 24px;
+  letter-spacing: -0.025em;
+}
+.simSummary dd span {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 15px;
+  letter-spacing: normal;
+}
+.simPlot {
+  height: 300px;
+  min-width: 0;
+}
+.simulator .scroll :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  background: white;
+  border-right: 1px solid var(--line);
+}
+.simTotals {
+  grid-template-columns: 1.15fr 1fr;
+  gap: 32px;
+  margin: 32px 0;
+}
+.simTotals table {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.simulator summary {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-block: 12px;
+}
+.simulator summary:hover {
+  color: var(--color-accent);
+}
+.simMethod {
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  padding-top: 6px;
+}
+.simMethod p {
+  max-width: 72ch;
+  margin-bottom: 12px;
+}
+@media (max-width: 920px) {
+  .simInputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .simInputs label:first-child {
+    grid-column: 1 / -1;
+  }
+  .simTotals,
+  .simSummary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .top nav.switch > * {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 767px) {
+  .top nav.switch {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .simulator .btn {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .simInputs {
+    gap: 12px;
+  }
+  .simInputs :is(input, select) {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+  .simSummary {
+    margin: 24px 0 32px;
+    padding-block: 22px 12px;
+  }
+  .simSummary dl {
+    margin: 18px 0;
+    gap: 10px;
+    justify-content: space-between;
+  }
+  .simSummary dd {
+    font-size: 20px;
+  }
+  .simSummary dd span {
+    display: block;
+    margin-left: 0;
+    font-size: 14px;
+  }
+  .simPlot {
+    height: 218px;
+  }
+  .simTotals :is(th, td) {
+    padding-inline: 4px;
+    white-space: normal;
+    font-size: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

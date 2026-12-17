@@ -20,6 +20,20 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const glossary = {
+  turnover_30_mm: [
+    "Liquidez",
+    "Monto diario estimado en 30 ruedas.",
+    "Más volumen suele facilitar la venta.",
+    "Una operación grande puede inflar el promedio.",
+    "Sumamos el cierre por el volumen de cada rueda y dividimos por 30, incluidos los ceros informados. En millones de pesos diarios: muy baja bajo 5, baja desde 5, media desde 20, alta desde 100 y muy alta desde 1.000. Revisa también la frecuencia de negociación en la ficha. No modifica el score.",
+  ],
+  market_cap_mm: [
+    "Capitalización bursátil",
+    "Cierre por el total de acciones.",
+    "Mide el tamaño en millones de pesos.",
+    "Una empresa grande también puede ser ilíquida.",
+    "Si existen 10 millones de acciones y cada una vale $500, el valor en bolsa es de $5.000 millones. Si hay varias series, el cálculo aproxima el valor total con el precio de la serie consultada.",
+  ],
   score_total: [
     "Score",
     "Resume precio, calidad y solidez.",

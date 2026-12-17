@@ -43,7 +43,7 @@ class MigrationTests(unittest.TestCase):
         local.executescript("""
             INSERT INTO runs(captured) VALUES ('a');
             INSERT INTO snapshots VALUES ('CHILE.SN','a','CLP',101017081114);
-            INSERT INTO prices VALUES ('CHILE.SN','2026-01-02',150,'a');
+            INSERT INTO prices(ticker,day,close_clp,captured) VALUES ('CHILE.SN','2026-01-02',150,'a');
             INSERT INTO dividend_cache VALUES ('CHILE.SN','a');
             INSERT INTO dividends VALUES ('CHILE.SN','a',1,NULL,'2026-01-02',1.5,'$','Pago');
             INSERT INTO yields VALUES ('CHILE.SN','a',2026,1);
@@ -70,10 +70,12 @@ class MigrationTests(unittest.TestCase):
         self.assertIsNone(stage.execute("SELECT 1 FROM notes").fetchone())
         stage.executescript("""
             INSERT INTO runs(captured) VALUES ('b');
+            INSERT INTO prices VALUES ('CHILE.SN','2026-01-02',150,'b',2500,0);
             INSERT INTO metrics(captured,ticker,status,alerts) VALUES ('b','CHILE.SN','REVISAR','[]');
             INSERT INTO published VALUES ('b');
         """)
         upload(remote, stage, "b")
         self.assertEqual(remote.execute("SELECT max(captured) FROM published"), [("b",)])
+        self.assertEqual(remote.execute("SELECT volume,split FROM prices"), [(2500, 0)])
         self.assertEqual(remote.execute("SELECT body FROM notes"), [("Revisión posterior",)])
         self.assertEqual(remote.execute("PRAGMA foreign_key_check"), [])

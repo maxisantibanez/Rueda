@@ -1,6 +1,6 @@
 # Rueda · Bolsa de Santiago
 
-Screener de análisis fundamental para 30 acciones chilenas. Compara precios,
+Screener de análisis fundamental para 78 acciones chilenas. Compara precios,
 balances y dividendos, revisa los cálculos del score y registra tesis personales.
 La interfaz y las rutas `/api` se ejecutan juntas en Next.js. Python descarga
 los datos por separado. Consulta [las reglas de cálculo](BUSINESS_RULES.md)
@@ -40,7 +40,7 @@ en Git. Si ya existe una corrida publicada, puedes omitir la descarga inicial.
 .\.venv\Scripts\python etl.py --report
 ```
 
-`etl.py` recorre `catalog.csv`, solicita cinco años de cierres y los estados
+`etl.py` recorre `catalog.csv`, solicita cinco años de cierres y volúmenes y los estados
 trimestrales disponibles. Acepta `--refresh-dividends`. `--report` solo
 lee la última corrida de métricas local. `data/etl.log` incluye el detalle
 por fuente; `data/ranking.txt` contiene los estados, alertas y Top 10.
@@ -49,6 +49,37 @@ de captura en UTC, ventana de dividendos en días de Santiago. Los campos
 `sources`, `trend`, `alerts` y `score_parts` son JSON. El catálogo admite
 un entero positivo opcional en `acciones_totales_override`; dejar vacío
 para aplicar la comparación automática. No ejecutar dos ETL a la vez.
+
+Para incorporar las nuevas acciones y la liquidez, ejecuta una actualización
+completa (sin `--recalculate`). El mismo catálogo se usa en el cron de
+GitHub Actions. No hace falta migrar tablas. El recálculo local conserva las
+acciones y la liquidez de la publicación original. El listado y la ficha
+exponen `liquidity` (nulo en capturas antiguas); los montos diarios se
+expresan en millones de CLP. Las referencias IPSA e IGPA se mantienen en
+`web/src/app/universe.ts` con su fecha y fuente; no se actualizan por cron.
+
+Una actualización completa también recupera fechas exdividendo de Yahoo
+para las fichas sin historial de Dividendera (`has_ex_dividends`). Son
+eventos de referencia, no pagos confirmados. Las fichas de ALMENDRAL y
+ANTARCHILE muestran, si hay cierres comparables, el descuento bruto frente
+a su participación principal. El recálculo conserva estos datos de la
+captura original; ver [fuentes y límites](BUSINESS_RULES.md).
+
+## Simulador histórico
+
+Abre `/simulador` desde la navegación o “Simular inversión” en una ficha.
+Compara dos acciones por precio, o una cartera de margen Graham frente a
+una acción. Los pagos en CLP se presentan aparte. La muestra Graham tiene
+seis cortes históricos y no reconstruye el Score v2. Ver [metodología](BUSINESS_RULES.md#simulador-histórico).
+
+La primera vez se requiere un ETL **completo**, no `--recalculate`: añade
+`prices.volume` y `prices.split` a SQLite/Turso y carga los datos de Yahoo.
+La consulta es de solo lectura en Next.js. `GET /api/simulation` entrega
+el catálogo y las fechas. Para simular, usa `from` y `to` (AAAA-MM-DD),
+`capital` (CLP enteros), `benchmark` y una de dos alternativas: `stock`
+o `threshold` (porcentaje; `from` debe ser una señal del catálogo).
+Ejemplo: `/api/simulation?stock=ALMENDRAL&benchmark=ENTEL&capital=800000&from=2025-12-11&to=2026-12-11`.
+Pruebas del motor desde la raíz: `node --test web/simulation.test.mjs` (Node 24).
 
 ## Datos y privacidad
 

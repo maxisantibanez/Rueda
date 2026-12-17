@@ -73,7 +73,12 @@ def stocks(db, stamp, ticker=None):
             item[key] = bool(item[key])
         item["balance_age_days"] = ((today - datetime.fromisoformat(row["balance_date"]).date()).days
                                     if row["balance_date"] else None)
-        for key in ("trend", "sources", "score_parts"):
+        sources = json.loads(item.pop("sources") or "{}")
+        item["liquidity"] = sources.get("liquidity")
+        item["has_ex_dividends"] = bool(sources.get("yahoo_ex_dividends"))
+        if ticker:
+            item["sources"] = sources
+        for key in ("trend", "score_parts"):
             raw = item.pop(key)
             if ticker:
                 item[key] = json.loads(raw) if raw else ([] if key == "trend" else {})

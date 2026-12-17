@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Building2,
   Check,
   ChevronRight,
   Coins,
@@ -24,6 +25,7 @@ import {
   Pin,
   Run,
   Stock,
+  date,
   money,
   num,
   pct,
@@ -35,6 +37,7 @@ import {
 } from "./market";
 import { Cover, ValuationMap } from "./valuation";
 import { Help } from "./education";
+import { igpa, indexDate, indexSource, ipsa, liquidityBand, liquidityBands, sizeBand } from "./universe";
 
 const presets = [
   { name: "Ver todas", icon: Layers, match: () => true },
@@ -57,6 +60,7 @@ const presets = [
   },
   { name: "Dividendos altos", icon: Coins, match: (s: Stock) => (s.dividend_yield_ttm_pct ?? 0) >= 4 },
   { name: "Bancos", icon: Landmark, match: (s: Stock) => s.es_banco },
+  { name: "Holdings", icon: Building2, match: (s: Stock) => s.es_holding },
 ];
 const filters = [
   ["pe", "P/U máx."],
@@ -66,6 +70,7 @@ const filters = [
 ] as const;
 const columns = [
   ["score_total", "Score", "Score total"],
+  ["turnover_30_mm", "Liquidez", "Monto diario estimado en 30 ruedas, MM CLP"],
   ["score_valoracion", "Valor.", "Score de valoración"],
   ["score_calidad", "Calidad", "Score de calidad"],
   ["pe", "P/U", "Precio / utilidad TTM"],
@@ -77,9 +82,14 @@ const columns = [
   ["ev_ebitda", "EV/EBITDA", "Valor del negocio / EBITDA"],
   ["ps", "P/Ventas", "Precio / ventas"],
   ["fcf_yield", "FCF Yield", "Flujo de caja libre / valor en bolsa"],
+  ["market_cap_mm", "Cap. bursátil", "Capitalización en MM CLP"],
   ["balance_date", "Balance", "Balance y moneda de reporte"],
 ] as const;
 type Sort = (typeof columns)[number][0] | "price" | "nemo";
+
+function sortValue(s: Stock, key: Sort) {
+  return key === "turnover_30_mm" ? s.liquidity?.turnover_30_mm : s[key];
+}
 
 function Spark({ values }: { values: number[] }) {
   if (values.length < 2) return null;
@@ -98,6 +108,16 @@ function Spark({ values }: { values: number[] }) {
   );
 }
 function cell(key: (typeof columns)[number][0], s: Stock) {
+  if (key === "turnover_30_mm") {
+    const amount = s.liquidity?.turnover_30_mm;
+    if (amount == null) return <span className="dim">Sin datos</span>;
+    return (
+      <div className={amount < 20 ? "warn" : ""}>
+        {liquidityBand(amount)}
+        <span className="block text-xs muted">{num(amount, 2, 0)} MM</span>
+      </div>
+    );
+  }
   if (key === "balance_date")
     return (
       <div
@@ -109,8 +129,22 @@ function cell(key: (typeof columns)[number][0], s: Stock) {
       </div>
     );
   const v: Num = s[key];
+  if (key === "dividend_yield_ttm_pct" && v == null && s.has_ex_dividends)
+    return (
+      <Link
+        className="text-xs underline"
+        aria-label={`Ver fechas exdividendo de ${s.nemo}, sin yield confirmado`}
+        href={`/accion/${s.nemo}#dividendos`}
+        onClick={(e) => e.stopPropagation()}
+        prefetch={false}
+      >
+        Fechas ex
+      </Link>
+    );
   if (v == null) return <span className="dim">—</span>;
   switch (key) {
+    case "market_cap_mm":
+      return `${num(v, 0)} MM`;
     case "score_total":
       return (
         <div className="score" title={`Cobertura ${s.cobertura_score_pct}%`}>
@@ -149,6 +183,9 @@ export default function Screener() {
   const [preset, choose] = useState(-1);
   const [eligible, toggle] = useState(true);
   const [sector, setSector] = useState("");
+  const [index, setIndex] = useState("");
+  const [liquidity, setLiquidity] = useState("");
+  const [size, setSize] = useState("");
   const [query, search] = useState("");
   const [show, setShow] = useState(false);
   const [limits, setLimits] = useState<Record<string, string>>({});
@@ -167,6 +204,9 @@ export default function Screener() {
   function reset(all = false) {
     search("");
     setSector("");
+    setIndex("");
+    setLiquidity("");
+    setSize("");
     setLimits({});
     toggle(!all);
     choose(all ? 0 : -1);
@@ -178,6 +218,9 @@ export default function Screener() {
         (!following || (track ? s.tracking === track : s.tracking !== "Sin revisar")) &&
         (!eligible || s.elegible_ranking) &&
         (!sector || s.sector === sector) &&
+        (!index || (index === "IPSA" ? ipsa : igpa).has(s.nemo)) &&
+        (!size || sizeBand(s.market_cap_mm) === size) &&
+        (!liquidity || liquidityBand(s.liquidity?.turnover_30_mm) === liquidity) &&
         (preset < 0 || presets[preset].match(s)) &&
         s.ticker.includes(query.trim().toUpperCase()) &&
         filters.every(
@@ -186,8 +229,8 @@ export default function Screener() {
         ),
     )
     .sort((a, b) => {
-      const x = a[sort],
-        y = b[sort];
+      const x = sortValue(a, sort),
+        y = sortValue(b, sort);
       if (x == null || y == null) return +(x == null) - +(y == null);
       return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1);
     });
@@ -212,7 +255,8 @@ export default function Screener() {
       </th>
     );
   }
-  const active = Object.values(limits).filter(Boolean).length;
+  const active = [...Object.values(limits), size, index].filter(Boolean).length;
+  const filtered = !!(query.trim() || sector || liquidity || active || preset > 0);
   return (
     <>
       <Header
@@ -252,7 +296,7 @@ export default function Screener() {
         ) : (
           <>
             <Cover stocks={stocks} run={run} conservative={presets[1].match} />
-            <ValuationMap stocks={stocks} />
+            <ValuationMap stocks={rows} filtered={filtered} />
           </>
         )}
         {!(following && locked) && (
@@ -300,6 +344,21 @@ export default function Screener() {
                     <option key={s}>{s}</option>
                   ))}
                 </select>
+                <select
+                  aria-label="Liquidez"
+                  value={liquidity}
+                  onChange={(e) => setLiquidity(e.target.value)}
+                >
+                  <option value="">Toda liquidez</option>
+                  {liquidityBands.map(({ label, min }, i) => (
+                    <option value={label} key={label}>
+                      {label} ·{" "}
+                      {i === 0 ? `desde ${num(min, 0)}` : `${min} a < ${num(liquidityBands[i - 1].min, 0)}`}{" "}
+                      MM
+                    </option>
+                  ))}
+                  <option>Sin datos</option>
+                </select>
                 {following && (
                   <select aria-label="Seguimiento" value={track} onChange={(e) => setTrack(e.target.value)}>
                     <option value="">En seguimiento</option>
@@ -324,12 +383,30 @@ export default function Screener() {
                 >
                   <span>{eligible && <Check size={10} />}</span>Solo elegibles
                 </button>
-                <span className="count">
+                <span className="count" role="status">
                   {rows.length} de {stocks.length} acciones
                 </span>
               </div>
               {show && (
                 <div className="limits flex gap-3 flex-wrap items-end">
+                  <label>
+                    Índice de referencia
+                    <select value={index} onChange={(e) => setIndex(e.target.value)}>
+                      <option value="">Todo el catálogo</option>
+                      <option>IPSA</option>
+                      <option>IGPA</option>
+                    </select>
+                  </label>
+                  <label>
+                    Capitalización (MM CLP)
+                    <select value={size} onChange={(e) => setSize(e.target.value)}>
+                      <option value="">Todos los tamaños</option>
+                      <option value="Pequeña">Pequeña · menos de 100.000</option>
+                      <option value="Mediana">Mediana · 100.000 a &lt; 1.000.000</option>
+                      <option value="Grande">Grande · desde 1.000.000</option>
+                      <option>Sin datos</option>
+                    </select>
+                  </label>
                   {filters.map(([k, label]) => (
                     <label key={k}>
                       {label}
@@ -345,6 +422,13 @@ export default function Screener() {
                   <button className="btn" onClick={() => reset()}>
                     Limpiar filtros
                   </button>
+                  <p className="basis-full">
+                    IPSA e IGPA: composición de referencia al {indexDate} según{" "}
+                    <a href={indexSource} className="underline" target="_blank" rel="noreferrer">
+                      MSCI
+                    </a>
+                    . El IGPA incluye al IPSA. Los tamaños son criterios de Rueda.
+                  </p>
                 </div>
               )}
               <div className="scroll">
@@ -387,7 +471,14 @@ export default function Screener() {
                             </div>
                           </div>
                         </td>
-                        <td>{money(s.price)}</td>
+                        <td>
+                          {money(s.price)}
+                          {s.liquidity?.last_trade && (s.liquidity.days_since_trade ?? 0) > 7 && (
+                            <span className="block text-xs warn" title="Último volumen positivo informado">
+                              Vol. {date(s.liquidity.last_trade)}
+                            </span>
+                          )}
+                        </td>
                         <td>
                           <Spark values={s.closes} />
                         </td>
@@ -416,8 +507,9 @@ export default function Screener() {
           </>
         )}
         <footer>
-          * ROE calculado con patrimonio de cierre. DN/EBITDA: deuda neta / EBITDA. Precios en CLP. Selecciona
-          una acción para auditar su score. Última actualización:{" "}
+          * ROE calculado con patrimonio de cierre. DN/EBITDA: deuda neta / EBITDA. Precios en CLP. MM:
+          millones de pesos. Liquidez: monto diario estimado en 30 ruedas. Selecciona una acción para auditar
+          su score. Última actualización:{" "}
           {new Date(run.captured).toLocaleString("es-CL", { timeZone: "America/Santiago" })}.
         </footer>
       </main>

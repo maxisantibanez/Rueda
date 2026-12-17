@@ -18,7 +18,10 @@ const sectors = [
   { label: "Electricidad", color: "#007963", names: ["Electricidad"] },
   { label: "Minería", color: "#b74c03", names: ["Minería"] },
   { label: "Retail", color: "#cb244a", names: ["Retail"] },
-  { label: "Consumo", color: "#a22186", names: ["Bebidas", "Consumo"] },
+  { label: "Consumo y pesca", color: "#a22186", names: ["Bebidas", "Consumo", "Pesca y acuicultura"] },
+  { label: "Construcción", color: "#885630", names: ["Construcción"] },
+  { label: "Finanzas y previsión", color: "#236552", names: ["Financiero", "Previsión"] },
+  { label: "Salud", color: "#20678f", names: ["Salud"] },
   {
     label: "Energía e industria",
     color: "#106480",
@@ -114,7 +117,7 @@ export function Cover({
   );
 }
 
-export function ValuationMap({ stocks }: { stocks: Stock[] }) {
+export function ValuationMap({ stocks, filtered }: { stocks: Stock[]; filtered: boolean }) {
   const [metric, change] = useState<Metric>("score_total");
   const rows = ranked(stocks, metric);
   const values = rows.map((s) => s[metric] ?? 0);
@@ -129,6 +132,7 @@ export function ValuationMap({ stocks }: { stocks: Stock[] }) {
           <h2 id="map-title">Mapa de valoración</h2>
           <p className="hint">
             {metrics[metric][1]} <Help metric={metric} key={metric} /> · {rows.length} acciones elegibles
+            {filtered ? " con los filtros del screener" : ""}
           </p>
         </div>
         <div className="switch" role="tablist" aria-label="Métrica del mapa">
@@ -169,9 +173,18 @@ export function ValuationMap({ stocks }: { stocks: Stock[] }) {
         id="plot"
       >
         <div className="overflow-x-auto">
+          {!rows.length && (
+            <p className="h-96 flex items-center hint">
+              No hay acciones elegibles. Cambia los filtros del screener.
+            </p>
+          )}
           <div
             className={`plot ${zero > 0 && zero < 16 ? "shortNegative" : ""}`}
-            style={{ minWidth: rows.length * 39 }}
+            style={{
+              minWidth: rows.length * 39,
+              maxWidth: rows.length * 80,
+              display: rows.length ? "flex" : "none",
+            }}
           >
             <div className="baseline" style={{ bottom: `${zero}%` }} />
             {rows.map((s) => {
@@ -217,7 +230,7 @@ export function ValuationMap({ stocks }: { stocks: Stock[] }) {
             })}
           </div>
         </div>
-        <ul className="legend flex flex-wrap">
+        <ul className="legend flex flex-wrap empty:hidden">
           {sectors
             .filter((g) => rows.some((s) => group(s) === g))
             .map((g) => (

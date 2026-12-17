@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import { ArrowLeft, Bookmark, Save } from "lucide-react";
 import {
@@ -294,14 +294,59 @@ function Fundamentals({ s }: { s: Detail }) {
   );
 }
 function Dividends({ s }: { s: Detail }) {
+  const events = s.sources.yahoo_ex_dividends;
+  useEffect(() => {
+    if (location.hash === "#dividendos") document.getElementById("dividendos")?.scrollIntoView();
+  }, []);
+  if (!s.dividends.length && events?.length)
+    return (
+      <article id="dividendos">
+        <h2>Fechas exdividendo</h2>
+        <p className="my-3">
+          Desde la fecha ex, quien compra la acción ya no recibe ese dividendo. No es la fecha de pago.
+        </p>
+        <p className="hint mb-4">
+          <a
+            className="underline"
+            href={`https://finance.yahoo.com/quote/${s.ticker}/history/`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Yahoo Finance
+          </a>{" "}
+          informa montos de referencia. No pudimos confirmar la moneda ni el pago efectivo con Dividendera.
+          Estos eventos no cuentan para el yield TTM ni el score.
+        </p>
+        <div className="scroll max-h-72">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha ex</th>
+                <th>Monto por acción</th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((event) => (
+                <tr key={event.ex_date}>
+                  <td>{date(event.ex_date)}</td>
+                  <td>{num(event.amount, 8, 0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    );
   return (
-    <article>
-      <h2>Dividendos · Dividendera</h2>
+    <article id="dividendos">
+      <h2>Dividendos{s.dividends.length ? " · Dividendera" : ""}</h2>
       <p className="my-3">
         Yield TTM <Help metric="dividend_yield_ttm_pct" />{" "}
         <b className="up">{pct(s.dividend_yield_ttm_pct)}</b> · Año calendario <b>{pct(s.calendar_yield)}</b>
       </p>
-      <p className="hint mb-4">Pagos en 365 días: ${num(s.dividend_sum, 4, 0)} por acción</p>
+      {s.dividend_sum != null && (
+        <p className="hint mb-4">Pagos en 365 días: ${num(s.dividend_sum, 4, 0)} por acción</p>
+      )}
       <div className="scroll max-h-72">
         {s.dividends.length ? (
           <table>
@@ -326,7 +371,7 @@ function Dividends({ s }: { s: Detail }) {
             </tbody>
           </table>
         ) : (
-          <p>Historial no disponible.</p>
+          <p>Sin historial verificable. Esto no significa que la empresa no haya pagado dividendos.</p>
         )}
       </div>
     </article>
@@ -418,10 +463,17 @@ export default function Company({ params }: { params: Promise<{ ticker: string }
     <>
       <Header run={s.run} refresh={refresh} locked={s.locked} />
       <main className="wrap detail">
-        <Link href="/" className="back">
-          <ArrowLeft size={15} />
-          Screener
-        </Link>
+        <div className="flex items-center justify-between">
+          <Link href="/" className="back">
+            <ArrowLeft size={15} />
+            Screener
+          </Link>
+          {s.price_date && (
+            <Link className="btn" href={`/simulador?accion=${s.nemo}`}>
+              Simular inversión
+            </Link>
+          )}
+        </div>
         <Summary s={s} tracking={tracking || s.tracking} />
         <QuickReading s={s} />
         <Charts s={s} />

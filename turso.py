@@ -15,6 +15,13 @@ TABLES = ("companies", "runs", "snapshots", "facts", "prices", "dividend_cache",
           "dividends", "yields", "metrics", "notes", "published")
 
 
+def ensure_price_columns(db):
+    existing = {row[1] for row in db.execute("PRAGMA table_info(prices)")}
+    for name, kind in (("volume", "INTEGER"), ("split", "REAL")):
+        if name not in existing:
+            db.execute(f"ALTER TABLE prices ADD COLUMN {name} {kind}")
+
+
 class Turso:
     def __init__(self, url, token):
         parsed = urlsplit(url)
@@ -54,6 +61,7 @@ class Turso:
             if sqlite3.complete_statement(sql):
                 self.execute(sql)
                 sql = ""
+        ensure_price_columns(self)
 
 
 def columns(db, table):
@@ -97,8 +105,12 @@ def upload(remote, db, stamp=None):
         rows = db.execute(f"SELECT {','.join(names)} FROM {table}{where}", (stamp,) if restricted else ())
         conflict = "DO NOTHING"
         if table == "prices":
-            conflict = """DO UPDATE SET close_clp=excluded.close_clp,captured=excluded.captured
-                          WHERE excluded.captured>prices.captured AND prices.close_clp<>excluded.close_clp"""
+            # Older SQLite exports lack volume and splits. Never erase those on import.
+            fields = [k for k in ("close_clp", "volume", "split") if k in names]
+            changes = ",".join(f"{k}=excluded.{k}" for k in fields)
+            different = " OR ".join(f"prices.{k} IS NOT excluded.{k}" for k in fields)
+            conflict = (f"DO UPDATE SET {changes},captured=excluded.captured "
+                        f"WHERE excluded.captured>prices.captured AND ({different})")
         elif table == "companies" and stamp:
             conflict = "DO UPDATE SET " + ",".join(f"{k}=excluded.{k}" for k in names[1:])
         # One JSON parameter per chunk, independent of libSQL's placeholder limit.

@@ -23,7 +23,9 @@ function query(admin:boolean,detail=false){
 function parsed(r:Row,admin:boolean){
   const {sources,score_parts,trend,alerts,data_alerts,financial_alerts,closes,...rest}=r;
   const today=new Date().toLocaleDateString("sv-SE",{timeZone:"America/Santiago"});
-  return {...rest,locked:!admin,es_banco:!!r.es_banco,es_holding:!!r.es_holding,
+  const inputs=JSON.parse(String(sources??"{}"));
+  return {...rest,liquidity:inputs.liquidity??null,has_ex_dividends:!!inputs.yahoo_ex_dividends?.length,
+    locked:!admin,es_banco:!!r.es_banco,es_holding:!!r.es_holding,
     elegible_ranking:!!r.elegible_ranking,
     balance_age_days:r.balance_date?(Date.parse(today)-Date.parse(String(r.balance_date)))/86400000:null,
     alerts:JSON.parse(String(alerts)),data_alerts:JSON.parse(String(data_alerts??alerts)),
