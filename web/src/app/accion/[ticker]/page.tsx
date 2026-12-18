@@ -10,6 +10,9 @@ import {
   Loading,
   Num,
   Pin,
+  PriceDates,
+  stateHelp,
+  stateLabel,
   api,
   date,
   money,
@@ -149,14 +152,15 @@ function Audit({ s }: { s: Detail }) {
       <div className="split grid grid-cols-3">
         {(
           [
-            ["Valoración · 40 pts", "score_valoracion"],
-            ["Calidad · 35 pts", "score_calidad"],
-            ["Solidez y crec. · 25 pts", "score_solidez_crecimiento"],
+            ["Valoración", "score_valoracion", 40],
+            ["Calidad", "score_calidad", 35],
+            ["Solidez y crec.", "score_solidez_crecimiento", 25],
           ] as const
-        ).map(([k, v]) => (
+        ).map(([k, v, weight]) => (
           <div key={k}>
             <Help metric={v}>{k}</Help>
-            <b>{num(s[v], 1)}</b>
+            <b>{s[v] == null ? "—" : `${num(s[v], 1)}/100`}</b>
+            Peso nominal {weight}%
           </div>
         ))}
       </div>
@@ -393,9 +397,9 @@ function Summary({ s, tracking }: { s: Detail; tracking: string }) {
           {s.nemo}
         </h1>
         <span className="chip">{s.sector}</span>
-        <span className="chip">
+        <span className="chip" title={stateHelp(s.status)}>
           <i className={`dot ${s.status} mr-2`} />
-          {s.status}
+          {stateLabel(s.status)}
         </span>
         {tags(s).map((t) => (
           <span key={t} className="chip">
@@ -409,12 +413,13 @@ function Summary({ s, tracking }: { s: Detail; tracking: string }) {
       </div>
       <p className="hint mt-2">
         Reporta en {s.currency || "—"} · Balance {date(s.balance_date)} ({quarter(s.balance_date)},{" "}
-        {s.balance_age_days ?? "—"} días) · Cierre {date(s.price_date)}
+        {s.balance_age_days ?? "—"} días)
       </p>
       <div className="kpis">
         <div>
           <span className="priceLabel">Precio CLP</span>
           <b>{money(s.price)}</b>
+          <PriceDates s={s} />
         </div>
         <div>
           <Help metric="score_total">Score total</Help>

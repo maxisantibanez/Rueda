@@ -2,6 +2,7 @@ import argparse
 import csv
 import json
 import logging
+import math
 import random
 import sqlite3
 import time
@@ -73,6 +74,31 @@ def dividends(db, m, today, warnings):
     m["dividend_yield_ttm_pct"] = ratio(amount, m["price"], 100)
 
 
+def closing_price(db, ticker, stamp, today):
+    # Read back to the last trade, keeping the provider's latest bar separate.
+    bar = day = price = None
+    streak = 0
+    unknown = False
+    counting = True
+    for d, close, volume in db.execute(
+            "SELECT day,close_clp,volume FROM prices WHERE ticker=? AND captured=? AND day<=? "
+            "ORDER BY day DESC", (ticker, stamp, today.isoformat())):
+        bar = bar or d
+        if volume is not None and volume > 0 and math.isfinite(close) and close > 0:
+            day, price = d, close
+            break
+        if volume is None:
+            unknown = True
+        if volume != 0:
+            counting = False
+        elif counting:
+            streak += 1
+    warning = "VOLUMEN_DESCONOCIDO" if unknown else None
+    if not unknown and day and streak >= 3:
+        warning = "PRECIO_SIN_VOLUMEN_RECIENTE"
+    return day, price, {"bar_date": bar, "zero_volume_streak": streak, "warning": warning}
+
+
 def process(db, company, stamp, today, errors):
     ticker = company["ticker"]
     warnings = []
@@ -81,9 +107,7 @@ def process(db, company, stamp, today, errors):
         m["industry_tag"] = "Retail + Banco"
     elif ticker in ("CENCOMALLS.SN", "MALLPLAZA.SN", "PARAUCO.SN"):
         m["industry_tag"] = "Inmobiliaria / Revalorización"
-    row = db.execute("SELECT day,close_clp FROM prices WHERE ticker=? AND captured=? AND day<=? "
-                     "ORDER BY day DESC LIMIT 1", (ticker, stamp, today.isoformat())).fetchone()
-    m["price_date"], m["price"] = row or (None, None)
+    m["price_date"], m["price"], observation = closing_price(db, ticker, stamp, today)
     snap = db.execute("SELECT shares,currency FROM snapshots WHERE ticker=? AND captured=?",
                       (ticker, stamp)).fetchone()
     m["yahoo_shares"] = snap[0] if snap else None
@@ -103,8 +127,10 @@ def process(db, company, stamp, today, errors):
             continue
         facts.setdefault(period, {}).setdefault(field, value)
     dividends(db, m, today, warnings)
-    return calculate(m, facts, dates, today, int(company["es_banco"]), int(company["es_holding"]),
-                     company["acciones_totales_override"], errors, warnings)
+    calculate(m, facts, dates, today, int(company["es_banco"]), int(company["es_holding"]),
+              company["acciones_totales_override"], errors, warnings)
+    m["sources"]["price_observation"] = observation
+    return m
 
 
 def market_sessions(turnovers, today):
@@ -222,7 +248,7 @@ def rescore_turso(remote):
     print(f"Turso: {stamp}, {len(updated)} scores recalculados.")
 
 
-def run(db, force=False, recalculate=False):
+def run(db, force=False, recalculate=False, remote=None):
     with (ROOT / "catalog.csv").open(encoding="utf8", newline="") as file:
         companies = list(csv.DictReader(file))
     for c in companies:
@@ -230,8 +256,8 @@ def run(db, force=False, recalculate=False):
         c["acciones_totales_override"] = int(override) if override else None
         if override and int(override) <= 0:
             raise ValueError(c["ticker"])
-    migrate(db)
     if recalculate:
+        migrate(db)
         stamp = db.execute("SELECT max(captured) FROM published").fetchone()[0]
         if not stamp:
             raise RuntimeError("No hay una corrida publicada para recalcular.")
@@ -262,6 +288,12 @@ def run(db, force=False, recalculate=False):
     stamp = now.isoformat()
     today = now.astimezone(ZoneInfo("America/Santiago")).date()
     fx = dollar(today)
+    if fx[0] is None:
+        raise RuntimeError("Sin FX válido. Se conserva la publicación anterior.")
+    migrate(db)
+    if remote:
+        remote.initialize()
+        restore_history(remote, db)
     print(stamp, fx, flush=True)
     with db:
         db.executemany("""INSERT INTO companies VALUES
@@ -327,10 +359,7 @@ if __name__ == "__main__":
         if args.report:
             report(db, db.execute("SELECT max(captured) FROM published").fetchone()[0])
         elif remote:
-            migrate(db)
-            remote.initialize()
-            restore_history(remote, db)
-            stamp = run(db, args.refresh_dividends)
+            stamp = run(db, args.refresh_dividends, remote=remote)
             upload(remote, db, stamp)
         else:
             run(db, args.refresh_dividends, args.recalculate)

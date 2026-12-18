@@ -11,6 +11,7 @@ function query(admin:boolean,detail=false){
     ${detail?(admin?"coalesce(n.body,'')":"''"):`(
       SELECT json_group_array(close_clp) FROM (
         SELECT close_clp FROM prices p WHERE p.ticker=m.ticker AND p.day<=m.price_date
+          AND p.close_clp>0 AND p.close_clp<=${Number.MAX_VALUE}
         ORDER BY day DESC LIMIT 30
       )
     )`} AS ${detail?"body":"closes"}
@@ -24,7 +25,8 @@ function parsed(r:Row,admin:boolean){
   const {sources,score_parts,trend,alerts,data_alerts,financial_alerts,closes,...rest}=r;
   const today=new Date().toLocaleDateString("sv-SE",{timeZone:"America/Santiago"});
   const inputs=JSON.parse(String(sources??"{}"));
-  return {...rest,liquidity:inputs.liquidity??null,has_ex_dividends:!!inputs.yahoo_ex_dividends?.length,
+  return {...rest,liquidity:inputs.liquidity??null,price_observation:inputs.price_observation??null,
+    has_ex_dividends:!!inputs.yahoo_ex_dividends?.length,
     locked:!admin,es_banco:!!r.es_banco,es_holding:!!r.es_holding,
     elegible_ranking:!!r.elegible_ranking,
     balance_age_days:r.balance_date?(Date.parse(today)-Date.parse(String(r.balance_date)))/86400000:null,
@@ -53,7 +55,8 @@ export async function detail(ticker:string,admin:boolean){
   const [runs,stocks,prices,flows,payments,sector]=await db().batch([
     runSql,only(query(admin,true)),
     only(`SELECT day,close_clp FROM prices JOIN metrics m USING(ticker)
-      WHERE m.captured=${latest} AND m.ticker=? AND day BETWEEN date(m.price_date,'-5 years') AND m.price_date ORDER BY day`),
+      WHERE m.captured=${latest} AND m.ticker=? AND day BETWEEN date(m.price_date,'-5 years') AND m.price_date
+        AND close_clp>0 AND close_clp<=${Number.MAX_VALUE} ORDER BY day`),
     only(`SELECT period,clp FROM facts WHERE captured=${latest} AND ticker=? AND field='Free Cash Flow'`),
     only(`SELECT payment,amount,symbol,description FROM dividends d JOIN metrics m USING(ticker)
       WHERE m.captured=${latest} AND m.ticker=? AND d.fetched=m.dividend_capture ORDER BY payment DESC`),

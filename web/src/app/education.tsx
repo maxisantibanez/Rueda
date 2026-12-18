@@ -25,7 +25,7 @@ const glossary = {
     "Monto diario estimado en 30 ruedas.",
     "Más volumen suele facilitar la venta.",
     "Una operación grande puede inflar el promedio.",
-    "Sumamos el cierre por el volumen de cada rueda y dividimos por 30, incluidos los ceros informados. En millones de pesos diarios: muy baja bajo 5, baja desde 5, media desde 20, alta desde 100 y muy alta desde 1.000. Revisa también la frecuencia de negociación en la ficha. No modifica el score.",
+    "Sumamos el cierre por el volumen de cada rueda y dividimos por 30, incluidos los ceros almacenados (yfinance guarda 0 también cuando Yahoo omite el dato). En millones de pesos diarios: muy baja bajo 5, baja desde 5, media desde 20, alta desde 100 y muy alta desde 1.000. Revisa también la frecuencia de negociación en la ficha. No modifica el score.",
   ],
   market_cap_mm: [
     "Capitalización bursátil",
@@ -174,8 +174,11 @@ export function Help({ metric, children }: { metric: MetricKey; children?: strin
   );
 }
 
+export const internalChecks =
+  "Sin alertas de datos internas. No es validación externa; revisa precio y riesgos financieros";
+
 const labels = [
-  ["Verificado", "Los datos superaron las comprobaciones de Rueda. No garantiza una buena inversión."],
+  ["Sin alertas internas", internalChecks],
   ["Parcial", "Hay datos secundarios incompletos o ajustes. Comprueba qué se usó en el score."],
   ["Revisar", "Faltan datos esenciales o la cobertura no alcanza el 65%. No participa en el ranking."],
   [

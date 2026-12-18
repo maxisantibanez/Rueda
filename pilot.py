@@ -2,6 +2,7 @@ import argparse
 import logging
 import math
 import random
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -10,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import requests
 import yfinance as yf
 
@@ -46,23 +48,43 @@ def retry(label, fetch):
 
 
 def dollar(today):
-    def validate(value, day, source):
-        rate = float(value)
-        if not (math.isfinite(rate) and rate > 0 and 0 <= (today - date.fromisoformat(day)).days <= 7):
-            raise ValueError((value, day))
-        return rate, day, source
+    def latest(rows, source):
+        best = None
+        for label, value in rows:
+            if isinstance(value, (bool, np.bool_)):
+                continue
+            try:
+                # Daily labels are not instants: converting midnight can change the day.
+                text = str(label.date() if isinstance(label, datetime) else label)
+                # fromisoformat normalizes invalid offset minutes such as +03:60.
+                if not re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}"
+                    r"(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?"
+                    r"(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d))?", text
+                ):
+                    continue
+                day = datetime.fromisoformat(text).date()
+                rate = float(value)
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if math.isfinite(rate) and rate > 0 and 0 <= (today - day).days <= 7:
+                if best is None or day > best[0]:
+                    best = day, rate
+        if best is None:
+            raise ValueError(f"Sin FX válido en {source}")
+        return best[1], best[0].isoformat(), source
 
     try:
         response = requests.get("https://mindicador.cl/api/dolar", timeout=15)
         response.raise_for_status()
-        row = response.json()["serie"][0]
-        return validate(row["valor"], row["fecha"][:10], "mindicador.cl")
+        rows = response.json()["serie"]
+        return latest(((r.get("fecha"), r.get("valor")) for r in rows if isinstance(r, dict)), "mindicador.cl")
     except Exception as exc:
         logging.warning("Dolar observado: %s; usando CLP=X", exc)
 
     def fallback():
-        series = yf.Ticker("CLP=X").history(period="5d", auto_adjust=False)["Close"].dropna()
-        return validate(series.iloc[-1], series.index[-1].date().isoformat(), "CLP=X")
+        series = yf.Ticker("CLP=X").history(period="1mo", auto_adjust=False)["Close"]
+        return latest(series.items(), "CLP=X")
 
     result = retry("CLP=X", fallback)
     time.sleep(2)
@@ -110,7 +132,7 @@ def capture(db, symbol, stamp, rate, history_period="1mo"):
         local = datetime.fromisoformat(stamp).astimezone(ZoneInfo("America/Santiago"))
         cutoff = local.date() - timedelta(days=1) if local.hour < 17 else local.date()
         history = history[history.index.date <= cutoff]
-        history = history[history["Close"].gt(0)]
+        history = history[history["Close"].gt(0) & history["Close"].map(math.isfinite)]
         closes = history["Close"]
         rows = history.reindex(columns=["Close", "Volume", "Stock Splits"])
         with db:
@@ -202,10 +224,12 @@ def main():
     now = datetime.now(timezone.utc)
     today = now.astimezone(ZoneInfo("America/Santiago")).date()
     stamp = now.isoformat()
+    fx = dollar(today)
+    if fx[0] is None:
+        raise RuntimeError("Sin FX válido. No se inicia la captura.")
     with closing(sqlite3.connect(DATA / "bolsa_santiago.db")) as db:
         db.executescript((ROOT / "schema.sql").read_text(encoding="utf8"))
         ensure_price_columns(db)
-        fx = dollar(today)
         logging.info("%s CLP/USD=%s fecha=%s fuente=%s", stamp, *fx)
         with db:
             db.execute("INSERT INTO runs VALUES (?,?,?,?)", (stamp, *fx))

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Menu, RefreshCw, X } from "lucide-react";
-import { Guide } from "./education";
+import { Guide, internalChecks } from "./education";
 
 export type Num = number | null;
 export type Run = { captured: string; fx: Num; fx_source: string; fx_date: string };
@@ -30,7 +30,12 @@ export type Stock = {
   balance_date: string;
   balance_age_days: Num;
   cashflow_date: string;
-  price_date: string;
+  price_date: string | null;
+  price_observation?: {
+    bar_date: string | null;
+    zero_volume_streak: number;
+    warning: "PRECIO_SIN_VOLUMEN_RECIENTE" | "VOLUMEN_DESCONOCIDO" | null;
+  } | null;
   industry_tag: string | null;
   roe_method: string | null;
   data_alerts: string[];
@@ -107,7 +112,7 @@ export const pct = (v: Num, signed = false) => (v == null ? "—" : `${signed &&
 export const money = (v: Num) => (v == null ? "—" : `$${num(v, 2, Number.isInteger(v) ? 0 : 2)}`);
 export const quarter = (day: string) =>
   day ? `Q${Math.ceil(+day.slice(5, 7) / 3)} ${day.slice(2, 4)}` : "—";
-export const date = (day: string) =>
+export const date = (day: string | null) =>
   day
     ? new Date(day.slice(0, 10) + "T12:00:00").toLocaleDateString("es-CL", {
         day: "2-digit",
@@ -117,6 +122,28 @@ export const date = (day: string) =>
     : "—";
 export const tint = (val: Num) => (val == null || !val ? "" : val > 0 ? "up" : "down");
 export const states = ["VERIFICADO", "PARCIAL", "REVISAR"];
+export const stateLabel = (state: string) => state === "VERIFICADO" ? "Sin alertas internas" : state;
+export const stateHelp = (state: string) => state === "VERIFICADO" ? internalChecks : state;
+
+export function PriceDates({ s }: { s: Stock }) {
+  const obs = s.price_observation;
+  const trade = obs ? s.price_date : s.liquidity?.last_trade;
+  const bar = obs ? obs.bar_date : s.price_date;
+  return (
+    <>
+      <span className="block text-xs">Con volumen: {trade ? date(trade) : "sin dato"}</span>
+      <span className="block text-xs">Barra: {date(bar)}</span>
+      {obs?.warning === "VOLUMEN_DESCONOCIDO" && (
+        <span className="block text-xs warn">Volumen desconocido</span>
+      )}
+      {obs && trade && obs.zero_volume_streak >= 3 && (
+        <span className="block text-xs warn" title="yfinance entrega 0 también cuando Yahoo omite el dato">
+          {obs.zero_volume_streak} barras sin volumen positivo informado
+        </span>
+      )}
+    </>
+  );
+}
 export const tracks = ["Sin revisar", "En estudio", "Watchlist", "Descartada"];
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {

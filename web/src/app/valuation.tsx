@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { date, num, pct, states, type Stock, type Run } from "./market";
+import { date, num, pct, states, stateHelp, stateLabel, type Stock, type Run } from "./market";
 import { Help } from "./education";
 
 const metrics = {
@@ -49,11 +49,12 @@ export function Cover({
   run: Run;
   conservative: (s: Stock) => boolean;
 }) {
-  const close = stocks
-    .map((s) => s.price_date)
-    .filter(Boolean)
-    .sort()
-    .at(-1);
+  const trades = stocks
+    .map((s) => s.price_observation ? s.price_date : s.liquidity?.last_trade)
+    .filter((d): d is string => !!d)
+    .sort();
+  const bar = stocks.map((s) => s.price_observation ? s.price_observation.bar_date : s.price_date)
+    .filter(Boolean).sort().at(-1);
   const top = ranked(stocks.filter(conservative), "score_total")[0];
   const yieldLeader = ranked(stocks, "dividend_yield_ttm_pct").find((s) => s.dividend_yield_ttm_pct != null);
   const marginLeader = ranked(stocks, "margin").find((s) => s.margin != null);
@@ -80,18 +81,20 @@ export function Cover({
         </p>
         <div className="meta flex flex-wrap items-center">
           <span>
-            Cierre <b>{date(close || "")}</b>
+            Cierres con volumen <b>{date(trades[0])}
+              {trades.length > 0 && trades[0] !== trades.at(-1) && ` – ${date(trades.at(-1)!)}`}</b>
           </span>
+          <span>Última barra <b>{date(bar ?? null)}</b></span>
           <span title={`${run.fx_source} · ${run.fx_date}`}>
             USD/CLP <b>{num(run.fx)}</b>
           </span>
         </div>
         <div className="counts flex flex-wrap">
           {states.map((state, i) => (
-            <span key={state}>
+            <span key={state} title={stateHelp(state)}>
               <i className={`dot ${state}`} />
               <b>{stocks.filter((s) => s.status === state).length}</b>
-              {["Verificadas", "Parciales", "Revisar"][i]}
+              {i === 0 ? stateLabel(state) : i === 1 ? "Parciales" : "Revisar"}
             </span>
           ))}
         </div>

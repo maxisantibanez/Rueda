@@ -25,7 +25,9 @@ import {
   Pin,
   Run,
   Stock,
-  date,
+  PriceDates,
+  stateHelp,
+  stateLabel,
   money,
   num,
   pct,
@@ -91,7 +93,8 @@ function sortValue(s: Stock, key: Sort) {
   return key === "turnover_30_mm" ? s.liquidity?.turnover_30_mm : s[key];
 }
 
-function Spark({ values }: { values: number[] }) {
+function Spark({ values: closes }: { values: number[] }) {
+  const values = closes.filter(Number.isFinite);
   if (values.length < 2) return null;
   const lo = Math.min(...values),
     span = Math.max(...values) - lo;
@@ -447,7 +450,7 @@ export default function Screener() {
                       <tr key={s.ticker} onClick={() => router.push(`/accion/${s.nemo}`)}>
                         <td>
                           <div className="company flex gap-2 items-center">
-                            <i className={`dot ${s.status}`} title={s.status} aria-label={s.status} />
+                            <i className={`dot ${s.status}`} title={stateHelp(s.status)} aria-label={stateLabel(s.status)} />
                             <div>
                               <Link
                                 prefetch={false}
@@ -473,11 +476,7 @@ export default function Screener() {
                         </td>
                         <td>
                           {money(s.price)}
-                          {s.liquidity?.last_trade && (s.liquidity.days_since_trade ?? 0) > 7 && (
-                            <span className="block text-xs warn" title="Último volumen positivo informado">
-                              Vol. {date(s.liquidity.last_trade)}
-                            </span>
-                          )}
+                          <PriceDates s={s} />
                         </td>
                         <td>
                           <Spark values={s.closes} />

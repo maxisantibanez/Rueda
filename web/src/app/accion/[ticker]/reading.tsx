@@ -23,7 +23,7 @@ const alerts: Record<string, string> = {
   PATRIMONIO_NO_POSITIVO: "El patrimonio es cero o negativo.",
   YOY_NO_DISPONIBLE_INCOME: "No se puede comparar la utilidad con el mismo trimestre del año anterior.",
   YOY_NO_DISPONIBLE_REVENUE: "No se pueden comparar las ventas con el mismo trimestre del año anterior.",
-  SIN_UTILIDAD_TTM: "Faltan cuatro trimestres consecutivos de utilidad.",
+  SIN_UTILIDAD_TTM: "No hay cuatro trimestres consecutivos de utilidad para calcular el total anual.",
   UTILIDAD_NEGATIVA: "La empresa acumuló pérdidas en los últimos doce meses.",
   SIN_INGRESOS_TTM: "No hay cuatro trimestres de ingresos comparables.",
   ROE_PATRIMONIO_CIERRE: "El ROE usa el patrimonio de cierre porque falta el promedio.",
@@ -169,6 +169,8 @@ export function QuickReading({ s }: { s: Detail }) {
   return (
     <article className="quickReading mb-4">
       <h2>Lectura rápida en palabras simples</h2>
+      {s.data_alerts.includes("SIN_UTILIDAD_TTM") && <p className="warn">{alerts.SIN_UTILIDAD_TTM}</p>}
+      {s.financial_alerts.includes("ALTA_DEUDA") && <p className="warn">{alerts.ALTA_DEUDA}</p>}
       <dl>
         {[
           ["Precio", valuation(s)],
@@ -250,7 +252,7 @@ export function QuickReading({ s }: { s: Detail }) {
             )}
             {liq && (
               <p className="hint">
-                Estimación con cierres y volúmenes de Yahoo. Los ceros pueden reflejar retrasos del proveedor.
+                Estimación con cierres y volúmenes de Yahoo. yfinance entrega 0 también cuando Yahoo omite el dato.
                 Verifica las puntas de compra y venta con tu corredora.
               </p>
             )}

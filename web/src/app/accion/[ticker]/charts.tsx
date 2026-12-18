@@ -22,7 +22,7 @@ const mm = (v: Num) => (v == null ? null : v / 1e6);
 export default function Charts({ s }: { s: Detail }) {
   const [years, set] = useState(1);
   const start = s.price_date ? `${+s.price_date.slice(0, 4) - years}${s.price_date.slice(4)}` : "";
-  const prices = s.prices.filter((p) => p.day >= start);
+  const prices = s.price_date ? s.prices.filter((p) => p.day >= start && Number.isFinite(p.close_clp)) : [];
   const trend = s.trend.map((q) => ({
     period: quarter(q.date),
     revenue: mm(q.revenue),
@@ -73,9 +73,11 @@ export default function Charts({ s }: { s: Detail }) {
         ) : (
           <p className="empty">Sin cierres en este período.</p>
         )}
-        <p className="hint">
-          {prices.length} cierres en CLP sin ajustar · {date(prices[0]?.day)} a {date(s.price_date)}
-        </p>
+        {prices.length > 0 && (
+          <p className="hint">
+            {prices.length} cierres en CLP sin ajustar · {date(prices[0].day)} a {date(prices.at(-1)!.day)}
+          </p>
+        )}
       </article>
       <article>
         <div className="flex justify-between items-center gap-2 flex-wrap">

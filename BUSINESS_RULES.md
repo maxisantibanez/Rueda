@@ -9,8 +9,10 @@
   discrepancia, investigar antes de normalizar. Conservar valores originales,
   período, instante de captura UTC, fuente y fecha del dólar.
 - Dólar observado de mindicador.cl/api/dolar; respaldo: último cierre de
-  CLP=X. Solo valores positivos recientes (máximo 7 días). Sin dólar válido
-  no publicar conversiones USD. Multiplicar los importes USD de resultados,
+  CLP=X. En cada fuente elegir la última etiqueta diaria válida hasta el día
+  en Santiago, sin desplazar medianoches. Solo valores finitos positivos de
+  0 a 7 días inclusive. Sin dólar válido abortar antes de capturar y conservar
+  la publicación anterior. Multiplicar los importes USD de resultados,
   balance y flujo trimestrales por el mismo CLP/USD de la corrida. CLP x 1.
   Nunca convertir acciones, porcentajes o ratios. Es una reexpresión a dólar
   actual, no una reconstrucción histórica. Para TTM combinar originales en
@@ -32,6 +34,15 @@
 
 ## Universo y liquidez
 
+- El precio y `price_date` proceden de la misma última barra de la captura
+  con cierre positivo finito y volumen positivo. Sin ella, ambos son nulos.
+  `sources.price_observation` distingue última barra y racha final de ceros
+  almacenados. Desde tres barras sin volumen positivo informado tras la
+  última operación se avisa: yfinance 1.8.0 entrega 0 también cuando Yahoo
+  omite el dato. Si se conserva un NULL, interrumpe la racha y mantiene
+  `VOLUMEN_DESCONOCIDO` aunque una nueva racha active también el aviso. El aviso no
+  cambia la elegibilidad: el límite del precio sigue siendo 7 días naturales.
+
 - El catálogo es una selección, no el listado completo de la Bolsa. Los
   filtros IPSA (31) e IGPA (50, incluye IPSA) usan la [composición pro forma
   de MSCI para el 1 de septiembre de 2026](https://www.msci.com/downloads/documents/index/resources/proforma-index-constituents.pdf).
@@ -49,9 +60,9 @@
   `days_since_trade` son días corridos hasta la captura.
 - Se guarda `sources.liquidity` con la publicación. `turnover_30_mm` y
   `turnover_90_mm` son el promedio de cierre CLP × volumen / 1.000.000 en
-  las últimas 30 y 90 ruedas, incluyendo ceros informados. Si faltan filas
+  las últimas 30 y 90 ruedas, incluyendo ceros almacenados. Si faltan filas
   no se calcula la ventana. `presence_90_pct` es el porcentaje de las 90
-  ruedas con volumen positivo. Los ceros de Yahoo también pueden reflejar
+  ruedas con volumen positivo. Los ceros de yfinance también pueden reflejar
   retrasos. No equivale al monto efectivo de las operaciones ni garantiza
   ejecución al precio mostrado.
 - Tramos del promedio de 30 ruedas en MM CLP: muy baja [0,5), baja [5,20),
@@ -119,7 +130,8 @@
   coincidencia de los cuatro períodos para TTM. Dividend yield propio =
   100 x suma de pagos CLP en (día de corrida - 365 días, día de corrida]
   / cierre. Sin fuente válida o con moneda ambigua no asignar cero.
-- VERIFICADO (verde): sin incidencias de datos. PARCIAL (amarillo): diferencia
+- VERIFICADO (verde): «Sin alertas internas» de datos, no validación externa
+  ni ausencia de riesgo financiero. PARCIAL (amarillo): diferencia
   de acciones, override, falta de contraste o datos secundarios incompletos.
   REVISAR (rojo): captura esencial fallida, precio con más de 7 días,
   resultados con más de 180 días, sin acciones, patrimonio o utilidad TTM,

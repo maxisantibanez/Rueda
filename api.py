@@ -75,6 +75,7 @@ def stocks(db, stamp, ticker=None):
                                     if row["balance_date"] else None)
         sources = json.loads(item.pop("sources") or "{}")
         item["liquidity"] = sources.get("liquidity")
+        item["price_observation"] = sources.get("price_observation")
         item["has_ex_dividends"] = bool(sources.get("yahoo_ex_dividends"))
         if ticker:
             item["sources"] = sources
@@ -97,8 +98,8 @@ def listing():
               SELECT p.ticker,p.day,p.close_clp,
                      row_number() OVER (PARTITION BY p.ticker ORDER BY p.day DESC) AS pos
               FROM prices p JOIN metrics m USING(ticker)
-              WHERE m.captured=? AND p.day<=m.price_date
-            ) WHERE pos<=30 ORDER BY day""", (run["captured"],)):
+              WHERE m.captured=? AND p.day<=m.price_date AND p.close_clp>0 AND p.close_clp<?
+            ) WHERE pos<=30 ORDER BY day""", (run["captured"], float("inf"))):
             series[row["ticker"]].append(row["close_clp"])
         for item in items:
             item["closes"] = series[item["ticker"]]
@@ -117,7 +118,8 @@ def detail(ticker: str):
         item["run"] = run
         item["prices"] = [dict(r) for r in db.execute("""
             SELECT day,close_clp FROM prices WHERE ticker=? AND day BETWEEN date(?,'-5 years') AND ?
-            ORDER BY day""", (ticker, item["price_date"], item["price_date"]))]
+              AND close_clp>0 AND close_clp<?
+            ORDER BY day""", (ticker, item["price_date"], item["price_date"], float("inf")))]
         item["dividends"] = [dict(r) for r in db.execute("""
             SELECT payment,amount,symbol,description FROM dividends WHERE ticker=? AND fetched=?
             ORDER BY payment DESC""", (ticker, item["dividend_capture"]))]
